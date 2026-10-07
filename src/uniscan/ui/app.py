@@ -60,7 +60,6 @@ from uniscan.core.preprocess import (
     infer_lens_mode,
     resolve_lens_mode_profile,
 )
-from uniscan.core.postprocess import POSTPROCESSING_OPTIONS
 from uniscan.core.scanner_adapter import (
     DEFAULT_ACTIVE_DOCUMENT_BACKENDS,
     DETECTOR_BACKEND_PADDLEOCR_UVDOC,
@@ -99,8 +98,16 @@ from uniscan.ui.import_sources import (
     clipboard_image_to_bgr,
     paths_from_tk_drop,
 )
-from uniscan.ui.live_detect import DEFAULT_LIVE_BACKEND, LIVE_BACKEND_CHOICES, LiveContourDetector
+from uniscan.ui.live_detect import DEFAULT_LIVE_BACKEND, LiveContourDetector
 from uniscan.ui.overlays import draw_quad_overlay, scale_contour
+from uniscan.ui.stage_workspace import StageWorkspaceMixin
+from uniscan.application.stage_workflow import stage_preview_requests
+from uniscan.ui.workspace_presentation import PAGE_FILTERS, WorkspacePresentationMixin
+from uniscan.application.document_workspace import DocumentWorkspace
+from uniscan.ui.design_system import (
+    ACCENT, BORDER, CANVAS, MUTED, PANEL, TEXT, theme_color, ui_font,
+)
+from uniscan.ui.capture_workspace import CaptureWorkspaceMixin
 
 # Poll faster than the camera delivers: a tick without a new frame costs
 # almost nothing, while Tk's ~15 ms timer granularity on Windows would
@@ -529,7 +536,9 @@ def _detection_summary_counts(total: int, fallback: int) -> str:
     return f"detected {detected} page(s); kept {fallback} fallback page(s) unchanged"
 
 
-class UnifiedScanApp(ctk.CTk):
+class UnifiedScanApp(
+    WorkspacePresentationMixin, CaptureWorkspaceMixin, StageWorkspaceMixin, ctk.CTk
+):
     """Main window for the unified scanner application."""
 
     def __init__(self) -> None:
@@ -704,10 +713,12 @@ class UnifiedScanApp(ctk.CTk):
         self.tab_review_name = "Workspace"
         self.tab_camera_name = "Camera"
 
+        self._init_stage_workspace()
         self._build_ui()
         self._bind_shortcuts()
         self._enable_drag_drop()
         self.on_lens_mode_change(self.lens_mode_var.get())
+        self._activate_stage_workspace()
         self._update_camera_health()
         self.status_var.set(initial_status)
         self.after(120, self._poll_job_queue)
@@ -716,123 +727,7 @@ class UnifiedScanApp(ctk.CTk):
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _build_ui(self) -> None:
-        container = ctk.CTkFrame(self)
-        container.pack(fill=ctk.BOTH, expand=True, padx=12, pady=12)
-
-        header = ctk.CTkFrame(container, fg_color=("#dbdbdb", "#2b2b2b"))
-        header.pack(fill=ctk.X, padx=12, pady=(10, 4))
-        brand = ctk.CTkFrame(header, fg_color="transparent")
-        brand.pack(side=ctk.LEFT)
-        ctk.CTkLabel(
-            brand,
-            text="UniScan",
-            font=ctk.CTkFont(size=24, weight="bold"),
-        ).pack(anchor="w")
-        ctk.CTkLabel(
-            brand,
-            text="Capture, clean and export documents",
-            text_color=("#60646c", "#a0a4ab"),
-        ).pack(anchor="w")
-        ctk.CTkLabel(
-            header,
-            textvariable=self.camera_health_var,
-            text_color=("#60646c", "#a0a4ab"),
-        ).pack(side=ctk.RIGHT, padx=(8, 0))
-        ctk.CTkLabel(
-            header,
-            textvariable=self.page_count_var,
-            text_color=("#60646c", "#a0a4ab"),
-        ).pack(side=ctk.RIGHT, padx=8)
-
-        toolbar = ctk.CTkFrame(container)
-        toolbar.pack(fill=ctk.X, padx=12, pady=(6, 4))
-        self.toolbar_add_files_button = ctk.CTkButton(
-            toolbar,
-            text="+ Add files",
-            width=110,
-            command=self.quick_add_files,
-        )
-        self.toolbar_add_files_button.pack(side=ctk.LEFT, padx=(8, 4), pady=8)
-        self.toolbar_add_folder_button = ctk.CTkButton(
-            toolbar,
-            text="Add folder",
-            width=105,
-            fg_color="transparent",
-            border_width=1,
-            command=self.quick_add_folder,
-        )
-        self.toolbar_add_folder_button.pack(side=ctk.LEFT, padx=4, pady=8)
-        self.toolbar_paste_button = ctk.CTkButton(
-            toolbar,
-            text="Paste",
-            width=80,
-            fg_color="transparent",
-            border_width=1,
-            command=self.import_from_clipboard,
-        )
-        self.toolbar_paste_button.pack(side=ctk.LEFT, padx=4, pady=8)
-        self.toolbar_camera_button = ctk.CTkButton(
-            toolbar,
-            text="Camera",
-            width=90,
-            fg_color="transparent",
-            border_width=1,
-            command=self.go_to_camera_tab,
-        )
-        self.toolbar_camera_button.pack(side=ctk.LEFT, padx=4, pady=8)
-        self.toolbar_import_options_button = ctk.CTkButton(
-            toolbar,
-            text="Import options...",
-            width=125,
-            fg_color="transparent",
-            border_width=1,
-            command=self.open_import_options_dialog,
-        )
-        self.toolbar_import_options_button.pack(side=ctk.LEFT, padx=4, pady=8)
-        self.toolbar_export_pdf_button = ctk.CTkButton(
-            toolbar,
-            text="Export PDF",
-            width=120,
-            fg_color="#2f855a",
-            hover_color="#276749",
-            command=self.quick_export_pdf,
-        )
-        self.toolbar_export_pdf_button.pack(side=ctk.RIGHT, padx=(4, 8), pady=8)
-        self.toolbar_export_options_button = ctk.CTkButton(
-            toolbar,
-            text="Export options...",
-            width=135,
-            fg_color="transparent",
-            border_width=1,
-            command=self.open_export_dialog,
-        )
-        self.toolbar_export_options_button.pack(side=ctk.RIGHT, padx=4, pady=8)
-
-        self.status_frame = ctk.CTkFrame(container)
-        self.status_frame.pack(side=ctk.BOTTOM, fill=ctk.X, padx=12, pady=(0, 12))
-        status_label = ctk.CTkLabel(self.status_frame, textvariable=self.status_var, anchor="w")
-        status_label.pack(side=ctk.LEFT, fill=ctk.X, expand=True, padx=10, pady=7)
-        self.cancel_task_button = ctk.CTkButton(
-            self.status_frame,
-            text="Cancel task",
-            width=90,
-            height=26,
-            fg_color="transparent",
-            border_width=1,
-            command=self.cancel_current_job,
-            state=tk.DISABLED,
-        )
-        self.cancel_task_button.pack(side=ctk.RIGHT, padx=8, pady=5)
-
-        self.tabs = ctk.CTkTabview(container, command=self._sync_camera_to_active_tab)
-        self.tabs.pack(fill=ctk.BOTH, expand=True, padx=12, pady=(4, 8))
-
-        self.pages_tab = self.tabs.add(self.tab_review_name)
-        self.camera_tab = self.tabs.add(self.tab_camera_name)
-
-        self._build_pages_tab(self.pages_tab)
-        self._build_capture_tab(self.camera_tab)
-        self.tabs.set(self.tab_review_name)
+        return WorkspacePresentationMixin._build_ui(self)
 
     def go_to_camera_tab(self) -> None:
         """Switch to the in-window Camera tab; the preview starts by itself."""
@@ -859,185 +754,17 @@ class UnifiedScanApp(ctk.CTk):
             self.close_camera()
 
     def _build_capture_tab(self, tab: ctk.CTkFrame) -> None:
-        tab.grid_columnconfigure(0, weight=0)
-        tab.grid_columnconfigure(1, weight=1)
-        tab.grid_rowconfigure(0, weight=1)
-
-        controls = ctk.CTkScrollableFrame(tab, width=340)
-        controls.grid(row=0, column=0, sticky="ns", padx=(10, 8), pady=10)
-
-        self.camera_health_label = ctk.CTkLabel(
-            controls,
-            textvariable=self.camera_health_var,
-            text_color="#6c757d",
-            anchor="w",
-        )
-        self.camera_health_label.pack(fill=ctk.X, padx=10, pady=(10, 6))
-
-        self.capture_one_button = ctk.CTkButton(
-            controls,
-            text="Capture Page",
-            height=40,
-            fg_color="#2f855a",
-            hover_color="#276749",
-            command=self.capture_one,
-        )
-        self.capture_one_button.pack(fill=ctk.X, padx=10, pady=(0, 8))
-
-        row_burst = ctk.CTkFrame(controls, fg_color="transparent")
-        row_burst.pack(fill=ctk.X, padx=10, pady=(0, 2))
-        shots_column = ctk.CTkFrame(row_burst, fg_color="transparent")
-        shots_column.pack(side=ctk.LEFT)
-        ctk.CTkLabel(shots_column, text=f"Shots (1-{CameraService.MAX_BURST_SHOTS})").pack(
-            anchor="w"
-        )
-        self.shots_entry = ctk.CTkEntry(shots_column, textvariable=self.camera_shots_var, width=70)
-        self.shots_entry.pack(anchor="w")
-        delay_column = ctk.CTkFrame(row_burst, fg_color="transparent")
-        delay_column.pack(side=ctk.LEFT, padx=(10, 0))
-        ctk.CTkLabel(delay_column, text="Delay (sec)").pack(anchor="w")
-        self.delay_entry = ctk.CTkEntry(delay_column, textvariable=self.camera_delay_var, width=70)
-        self.delay_entry.pack(anchor="w")
-        ctk.CTkButton(
-            row_burst,
-            text="Capture Burst",
-            width=120,
-            command=self.capture_burst,
-        ).pack(side=ctk.LEFT, padx=(10, 0), pady=(16, 0))
-
-        ctk.CTkButton(
-            controls,
-            text="Open Workspace",
-            fg_color="transparent",
-            border_width=1,
-            command=self.go_to_review_tab,
-        ).pack(fill=ctk.X, padx=10, pady=(8, 10))
-
-        ctk.CTkLabel(
-            controls,
-            text="Captured pages land in the Workspace immediately.\n"
-            "Processing stays non-destructive until applied.",
-            justify="left",
-            anchor="w",
-        ).pack(fill=ctk.X, padx=10, pady=(0, 8))
-
-        # Live edge detection is off by default: it currently proposes an
-        # axis-aligned box rather than a true perspective quad, so drawing it
-        # over the preview misleads more than it helps. Page boundaries are
-        # still detected per page after capture, in the workspace.
-        live_edge_box = ctk.CTkFrame(controls)
-        live_edge_box.pack(fill=ctk.X, padx=10, pady=(8, 4))
-        ctk.CTkLabel(live_edge_box, text="Live edge detection (experimental)").pack(
-            anchor="w", padx=8, pady=(6, 2)
-        )
-        ctk.CTkCheckBox(
-            live_edge_box,
-            text="Show document boundaries",
-            variable=self.live_edge_var,
-            command=self._on_live_edge_toggle,
-        ).pack(anchor="w", padx=8, pady=(0, 4))
-        row_backend = ctk.CTkFrame(live_edge_box, fg_color="transparent")
-        row_backend.pack(fill=ctk.X, padx=8, pady=(0, 4))
-        ctk.CTkLabel(row_backend, text="Backend").pack(side=ctk.LEFT, padx=(0, 6))
-        ctk.CTkOptionMenu(
-            row_backend,
-            values=list(LIVE_BACKEND_CHOICES),
-            variable=self.live_backend_var,
-            command=self._on_live_backend_change,
-            width=140,
-        ).pack(side=ctk.LEFT)
-        ctk.CTkLabel(live_edge_box, textvariable=self.live_status_var, anchor="w").pack(
-            fill=ctk.X, padx=8, pady=(0, 6)
-        )
-
-        settings_box = ctk.CTkFrame(controls)
-        settings_box.pack(fill=ctk.X, padx=10, pady=(8, 10))
-        ctk.CTkLabel(settings_box, text="Camera settings").pack(anchor="w", padx=8, pady=(6, 2))
-
-        row_index = ctk.CTkFrame(settings_box, fg_color="transparent")
-        row_index.pack(fill=ctk.X, padx=8, pady=(0, 4))
-        ctk.CTkLabel(row_index, text="Device").pack(side=ctk.LEFT, padx=(0, 6))
-        self._refresh_camera_device_names()
-        self.camera_index_menu = ctk.CTkOptionMenu(
-            row_index,
-            values=self._device_menu_values(),
-            command=self._on_camera_device_selected,
-            width=220,
-        )
-        self.camera_index_menu.set(self._device_menu_selection())
-        self.camera_index_menu.pack(side=ctk.LEFT)
-        self.camera_identify_button = ctk.CTkButton(
-            row_index,
-            text="Find cameras",
-            width=110,
-            command=self._identify_cameras_async,
-        )
-        self.camera_identify_button.pack(side=ctk.LEFT, padx=(6, 0))
-
-        row_resolution = ctk.CTkFrame(settings_box, fg_color="transparent")
-        row_resolution.pack(fill=ctk.X, padx=8, pady=(0, 4))
-        ctk.CTkLabel(row_resolution, text="Capture").pack(side=ctk.LEFT, padx=(0, 6))
-        self.camera_resolution_menu = ctk.CTkOptionMenu(
-            row_resolution,
-            values=self._resolution_menu_values(),
-            command=self._apply_resolution_string,
-            width=190,
-        )
-        self.camera_resolution_menu.set(self._resolution_menu_selection())
-        self.camera_resolution_menu.pack(side=ctk.LEFT)
-        self.camera_detect_modes_button = ctk.CTkButton(
-            settings_box,
-            text="Detect capture modes",
-            fg_color="transparent",
-            border_width=1,
-            command=self._detect_camera_modes_async,
-        )
-        self.camera_detect_modes_button.pack(fill=ctk.X, padx=8, pady=(0, 4))
-
-        row_custom = ctk.CTkFrame(settings_box, fg_color="transparent")
-        row_custom.pack(fill=ctk.X, padx=8, pady=(0, 4))
-        self.camera_custom_resolution_var = tk.StringVar(
-            value=f"{self.camera_resolution[0]}x{self.camera_resolution[1]}"
-        )
-        custom_entry = ctk.CTkEntry(
-            row_custom, textvariable=self.camera_custom_resolution_var, width=120
-        )
-        custom_entry.pack(side=ctk.LEFT)
-        ctk.CTkButton(
-            row_custom,
-            text="Set custom",
-            width=110,
-            command=lambda: self._apply_resolution_string(self.camera_custom_resolution_var.get()),
-        ).pack(side=ctk.LEFT, padx=(6, 0))
-
-        ctk.CTkButton(
-            settings_box,
-            text="Reconnect camera",
-            fg_color="transparent",
-            border_width=1,
-            command=self.start_preview,
-        ).pack(fill=ctk.X, padx=8, pady=(2, 8))
-
-        preview_area = ctk.CTkFrame(tab)
-        preview_area.grid(row=0, column=1, sticky="nsew", padx=(8, 10), pady=10)
-        preview_area.grid_rowconfigure(0, weight=1)
-        preview_area.grid_columnconfigure(0, weight=1)
-
-        self.preview_label = ctk.CTkLabel(
-            preview_area,
-            text="No camera frame",
-            anchor="center",
-        )
-        self.preview_label.grid(row=0, column=0, sticky="nsew", padx=8, pady=8)
+        return CaptureWorkspaceMixin._build_capture_tab(self, tab)
 
     def _build_pages_tab(self, tab: ctk.CTkFrame) -> None:
-        tab.grid_columnconfigure(0, weight=0, minsize=290)
+        tab.grid_columnconfigure(0, weight=0, minsize=240)
         tab.grid_columnconfigure(1, weight=1)
         tab.grid_columnconfigure(2, weight=0, minsize=280)
-        tab.grid_rowconfigure(0, weight=1)
+        tab.grid_rowconfigure(1, weight=1)
+        self._build_stage_navigation(tab)
 
-        left = ctk.CTkFrame(tab, width=290)
-        left.grid(row=0, column=0, sticky="nsew", padx=(10, 6), pady=10)
+        left = ctk.CTkFrame(tab, width=240, fg_color=PANEL, corner_radius=8)
+        left.grid(row=1, column=0, sticky="nsew", padx=(10, 6), pady=10)
         left.grid_propagate(False)
         self.workspace_page_list_frame = left
 
@@ -1055,26 +782,32 @@ class UnifiedScanApp(ctk.CTk):
         ).pack(side=ctk.RIGHT)
         ctk.CTkLabel(
             left,
-            text="⚠  automatic crop not found",
+            text="Review flags mark pages that need checking",
             anchor="w",
-            text_color=("#8a5a00", "#d6a84b"),
+            text_color=MUTED,
             font=ctk.CTkFont(size=11),
         ).pack(fill=ctk.X, padx=10, pady=(0, 5))
+        self.page_filter_menu = ctk.CTkOptionMenu(
+            left, values=list(PAGE_FILTERS), variable=self.page_filter_var,
+            command=self._set_page_filter, height=36, fg_color=CANVAS,
+            text_color=TEXT, button_color=CANVAS,
+        )
+        self.page_filter_menu.pack(fill="x", padx=10, pady=(2, 10))
         self.page_listbox = tk.Listbox(
             left,
             selectmode=tk.EXTENDED,
             width=30,
             height=8,
-            bg="#202225",
-            fg="#f2f2f2",
-            selectbackground="#1f6aa5",
+            bg=theme_color(PANEL),
+            fg=theme_color(TEXT),
+            selectbackground=theme_color(ACCENT),
             selectforeground="#ffffff",
             activestyle="none",
             relief=tk.FLAT,
             borderwidth=0,
             highlightthickness=1,
-            highlightbackground="#45484d",
-            highlightcolor="#1f6aa5",
+            highlightbackground=theme_color(BORDER),
+            highlightcolor=theme_color(ACCENT),
             font=("Segoe UI", 11),
             exportselection=False,
         )
@@ -1090,21 +823,21 @@ class UnifiedScanApp(ctk.CTk):
         self.move_pages_up_button = ctk.CTkButton(
             page_actions,
             text="Move up",
-            width=82,
+            width=68,
             command=self.move_selected_up,
         )
         self.move_pages_up_button.pack(side=ctk.LEFT, padx=(0, 4))
         self.move_pages_down_button = ctk.CTkButton(
             page_actions,
             text="Move down",
-            width=86,
+            width=72,
             command=self.move_selected_down,
         )
         self.move_pages_down_button.pack(side=ctk.LEFT, padx=(0, 4))
         self.delete_pages_button = ctk.CTkButton(
             page_actions,
             text="Delete",
-            width=72,
+            width=62,
             fg_color="#b42318",
             hover_color="#912018",
             command=self.delete_selected_pages,
@@ -1122,7 +855,7 @@ class UnifiedScanApp(ctk.CTk):
         ctk.CTkButton(
             edit_actions,
             text="Rotate left",
-            width=118,
+            width=100,
             fg_color="transparent",
             border_width=1,
             command=self.rotate_selected_left,
@@ -1130,7 +863,7 @@ class UnifiedScanApp(ctk.CTk):
         ctk.CTkButton(
             edit_actions,
             text="Rotate right",
-            width=118,
+            width=100,
             fg_color="transparent",
             border_width=1,
             command=self.rotate_selected_right,
@@ -1141,7 +874,7 @@ class UnifiedScanApp(ctk.CTk):
         ctk.CTkButton(
             selection_actions,
             text="Select all",
-            width=118,
+            width=100,
             fg_color="transparent",
             border_width=1,
             command=self.select_all_pages,
@@ -1149,14 +882,14 @@ class UnifiedScanApp(ctk.CTk):
         ctk.CTkButton(
             selection_actions,
             text="Clear",
-            width=118,
+            width=100,
             fg_color="transparent",
             border_width=1,
             command=self.clear_page_selection,
         ).pack(side=ctk.LEFT)
 
-        preview = ctk.CTkFrame(tab)
-        preview.grid(row=0, column=1, sticky="nsew", padx=6, pady=10)
+        preview = ctk.CTkFrame(tab, fg_color=CANVAS, corner_radius=8)
+        preview.grid(row=1, column=1, sticky="nsew", padx=6, pady=10)
         self.workspace_preview_frame = preview
         preview.grid_rowconfigure(1, weight=1)
         preview.grid_columnconfigure(0, weight=1)
@@ -1166,8 +899,9 @@ class UnifiedScanApp(ctk.CTk):
         preview_toolbar.grid(row=0, column=0, columnspan=2, sticky="ew", padx=8, pady=(8, 0))
         ctk.CTkLabel(
             preview_toolbar,
-            text="Preview",
-            font=ctk.CTkFont(size=15, weight="bold"),
+            textvariable=self.workspace_selection_var,
+            font=ui_font(12),
+            text_color=MUTED,
         ).pack(side=ctk.LEFT)
         self.preview_mode_selector = ctk.CTkSegmentedButton(
             preview_toolbar,
@@ -1177,7 +911,7 @@ class UnifiedScanApp(ctk.CTk):
         )
         self.preview_mode_selector.pack(side=ctk.RIGHT)
 
-        self.page_preview_before_frame = ctk.CTkFrame(preview)
+        self.page_preview_before_frame = ctk.CTkFrame(preview, fg_color=CANVAS)
         self.page_preview_before_frame.grid_rowconfigure(1, weight=1)
         self.page_preview_before_frame.grid_columnconfigure(0, weight=1)
         self.page_preview_before_title = ctk.CTkLabel(
@@ -1190,7 +924,7 @@ class UnifiedScanApp(ctk.CTk):
         )
         self.page_preview_before_label.grid(row=1, column=0, sticky="nsew", padx=8, pady=(0, 8))
 
-        self.page_preview_after_frame = ctk.CTkFrame(preview)
+        self.page_preview_after_frame = ctk.CTkFrame(preview, fg_color=CANVAS)
         self.page_preview_after_frame.grid_rowconfigure(1, weight=1)
         self.page_preview_after_frame.grid_columnconfigure(0, weight=1)
         self.page_preview_after_title = ctk.CTkLabel(
@@ -1212,279 +946,14 @@ class UnifiedScanApp(ctk.CTk):
             self._on_review_preview_resize,
             add="+",
         )
+        self._build_workspace_empty_state(preview)
         self._layout_page_previews()
 
-        processing = ctk.CTkScrollableFrame(tab, width=270, label_text="Processing")
-        processing.grid(row=0, column=2, sticky="nsew", padx=(6, 10), pady=10)
+        processing = ctk.CTkScrollableFrame(tab, width=270, fg_color=PANEL)
+        processing.grid(row=1, column=2, sticky="nsew", padx=(6, 10), pady=10)
         self.workspace_processing_frame = processing
 
-        ctk.CTkLabel(
-            processing,
-            text="Geometry workflow",
-            font=ctk.CTkFont(size=15, weight="bold"),
-            anchor="w",
-        ).pack(fill=ctk.X, padx=6, pady=(4, 6))
-        ctk.CTkButton(
-            processing,
-            text="1  Correct spread perspective",
-            command=self.open_manual_corners_editor,
-        ).pack(fill=ctk.X, padx=6, pady=(0, 4))
-        split_actions = ctk.CTkFrame(processing, fg_color="transparent")
-        split_actions.pack(fill=ctk.X, padx=6, pady=(0, 4))
-        ctk.CTkButton(
-            split_actions,
-            text="2  Adjust split",
-            width=118,
-            command=self.open_split_editor,
-        ).pack(side=ctk.LEFT, padx=(0, 4))
-        self.apply_split_button = ctk.CTkButton(
-            split_actions,
-            text="Create 2 pages",
-            width=104,
-            state=tk.DISABLED,
-            command=self.apply_previewed_spread_split,
-        )
-        self.apply_split_button.pack(side=ctk.LEFT)
-        ctk.CTkLabel(
-            processing,
-            textvariable=self.split_preview_var,
-            anchor="w",
-            text_color=("#60646c", "#a0a4ab"),
-        ).pack(fill=ctk.X, padx=6, pady=(0, 5))
-        ctk.CTkButton(
-            processing,
-            text="3  Page perspective",
-            fg_color="transparent",
-            border_width=1,
-            command=self.open_current_geometry_corners_editor,
-        ).pack(fill=ctk.X, padx=6, pady=(0, 4))
-        ctk.CTkButton(
-            processing,
-            text="4  Edit page waves",
-            fg_color="transparent",
-            border_width=1,
-            command=self.open_dewarp_points_editor,
-        ).pack(fill=ctk.X, padx=6, pady=(0, 4))
-        geometry_utilities = ctk.CTkFrame(processing, fg_color="transparent")
-        geometry_utilities.pack(fill=ctk.X, padx=6, pady=(0, 4))
-        ctk.CTkButton(
-            geometry_utilities,
-            text="Auto orient",
-            width=108,
-            fg_color="transparent",
-            border_width=1,
-            command=self.auto_orient_selected,
-        ).pack(side=ctk.LEFT, padx=(0, 4))
-        ctk.CTkButton(
-            geometry_utilities,
-            text="Auto deskew",
-            width=108,
-            fg_color="transparent",
-            border_width=1,
-            command=self.auto_deskew_selected,
-        ).pack(side=ctk.LEFT)
-        ctk.CTkButton(
-            processing,
-            text="Detect page boundaries",
-            fg_color="transparent",
-            border_width=1,
-            command=self.open_auto_crop_editor,
-        ).pack(fill=ctk.X, padx=6, pady=(0, 4))
-        source_actions = ctk.CTkFrame(processing, fg_color="transparent")
-        source_actions.pack(fill=ctk.X, padx=6, pady=(0, 10))
-        ctk.CTkButton(
-            source_actions,
-            text="Replace...",
-            width=108,
-            fg_color="transparent",
-            border_width=1,
-            command=self.replace_selected_page_from_file,
-        ).pack(side=ctk.LEFT, padx=(0, 4))
-        ctk.CTkButton(
-            source_actions,
-            text="Retake",
-            width=108,
-            fg_color="transparent",
-            border_width=1,
-            command=self.retake_selected_page_from_camera,
-        ).pack(side=ctk.LEFT)
-
-        ctk.CTkLabel(processing, text="Document type", anchor="w").pack(
-            fill=ctk.X, padx=6, pady=(4, 2)
-        )
-        ctk.CTkOptionMenu(
-            processing,
-            values=list(LENS_MODE_VALUES),
-            variable=self.lens_mode_var,
-            command=self.on_lens_mode_change,
-        ).pack(fill=ctk.X, padx=6, pady=(0, 8))
-
-        ctk.CTkLabel(processing, text="Output style", anchor="w").pack(
-            fill=ctk.X, padx=6, pady=(0, 2)
-        )
-        ctk.CTkOptionMenu(
-            processing,
-            values=list(POSTPROCESSING_OPTIONS.keys()),
-            variable=self.postprocess_var,
-            command=self._on_postprocess_mode_change,
-        ).pack(fill=ctk.X, padx=6, pady=(0, 8))
-
-        ctk.CTkLabel(processing, text="Cleanup preset", anchor="w").pack(
-            fill=ctk.X, padx=6, pady=(0, 2)
-        )
-        ctk.CTkOptionMenu(
-            processing,
-            values=list(PREPROCESS_PRESETS.keys()),
-            variable=self.preprocess_preset_var,
-            command=self.on_preprocess_preset_change,
-        ).pack(fill=ctk.X, padx=6, pady=(0, 10))
-
-        ctk.CTkCheckBox(
-            processing,
-            text="Apply to all pages",
-            variable=self.apply_changes_to_all_var,
-        ).pack(anchor="w", padx=6, pady=(0, 6))
-        ctk.CTkCheckBox(
-            processing,
-            text="Fast preview (approximate)",
-            variable=self.lightweight_preview_var,
-            command=self.update_page_preview,
-        ).pack(anchor="w", padx=6, pady=(0, 6))
-        ctk.CTkLabel(
-            processing,
-            textvariable=self.stage_settings_var,
-            anchor="w",
-            justify="left",
-            wraplength=230,
-            text_color=("#60646c", "#a0a4ab"),
-        ).pack(fill=ctk.X, padx=6, pady=(0, 8))
-        ctk.CTkLabel(processing, text="Page orientation", anchor="w").pack(
-            fill=ctk.X, padx=6, pady=(0, 2)
-        )
-        ctk.CTkOptionMenu(
-            processing,
-            values=list(ORIENTATION_UI_METHODS),
-            variable=self.orientation_method_var,
-            command=lambda _value: self.update_page_preview(),
-        ).pack(fill=ctk.X, padx=6, pady=(0, 8))
-        ctk.CTkLabel(processing, text="Small-angle deskew", anchor="w").pack(
-            fill=ctk.X, padx=6, pady=(0, 2)
-        )
-        ctk.CTkOptionMenu(
-            processing,
-            values=list(DESKEW_UI_METHODS),
-            variable=self.deskew_method_var,
-            command=lambda _value: self.update_page_preview(),
-        ).pack(fill=ctk.X, padx=6, pady=(0, 4))
-        ctk.CTkSlider(
-            processing,
-            from_=-10.0,
-            to=10.0,
-            number_of_steps=200,
-            variable=self.manual_deskew_angle_var,
-            command=self._on_manual_deskew_angle_change,
-        ).pack(fill=ctk.X, padx=6, pady=(0, 2))
-        ctk.CTkLabel(
-            processing,
-            textvariable=self.manual_deskew_summary_var,
-            anchor="w",
-            text_color=("#60646c", "#a0a4ab"),
-        ).pack(fill=ctk.X, padx=6, pady=(0, 8))
-        ctk.CTkLabel(processing, text="Remove page waves", anchor="w").pack(
-            fill=ctk.X, padx=6, pady=(0, 2)
-        )
-        ctk.CTkOptionMenu(
-            processing,
-            values=list(DEWARP_UI_METHODS),
-            variable=self.dewarp_method_var,
-            command=self._on_dewarp_method_change,
-        ).pack(fill=ctk.X, padx=6, pady=(0, 5))
-        ctk.CTkLabel(
-            processing,
-            textvariable=self.geometry_summary_var,
-            anchor="w",
-            justify="left",
-            wraplength=230,
-            text_color=("#60646c", "#a0a4ab"),
-        ).pack(fill=ctk.X, padx=6, pady=(0, 10))
-
-        ctk.CTkLabel(processing, text="Even page lighting", anchor="w").pack(
-            fill=ctk.X, padx=6, pady=(0, 2)
-        )
-        ctk.CTkOptionMenu(
-            processing,
-            values=list(SHADOW_UI_METHODS),
-            variable=self.shadow_method_var,
-            command=lambda _value: self.update_page_preview(),
-        ).pack(fill=ctk.X, padx=6, pady=(0, 10))
-
-        ctk.CTkLabel(processing, text="Binarization", anchor="w").pack(
-            fill=ctk.X, padx=6, pady=(0, 2)
-        )
-        ctk.CTkOptionMenu(
-            processing,
-            values=list(BINARIZATION_UI_METHODS),
-            variable=self.binarization_method_var,
-            command=self._on_binarization_method_change,
-        ).pack(fill=ctk.X, padx=6, pady=(0, 8))
-
-        ctk.CTkLabel(processing, text="Despeckle", anchor="w").pack(fill=ctk.X, padx=6, pady=(0, 2))
-        ctk.CTkOptionMenu(
-            processing,
-            values=list(DESPECKLE_UI_STRENGTHS),
-            variable=self.despeckle_strength_var,
-            command=lambda _value: self.update_page_preview(),
-        ).pack(fill=ctk.X, padx=6, pady=(0, 8))
-
-        ctk.CTkLabel(processing, text="Standard page layout", anchor="w").pack(
-            fill=ctk.X, padx=6, pady=(0, 2)
-        )
-        ctk.CTkOptionMenu(
-            processing,
-            values=list(PAGE_LAYOUT_UI_METHODS),
-            variable=self.page_layout_var,
-            command=lambda _value: self.update_page_preview(),
-        ).pack(fill=ctk.X, padx=6, pady=(0, 8))
-        ctk.CTkButton(
-            processing,
-            text="Analyze lighting",
-            fg_color="transparent",
-            border_width=1,
-            command=self.analyze_selected_page_lighting,
-        ).pack(fill=ctk.X, padx=6, pady=(0, 4))
-        ctk.CTkLabel(
-            processing,
-            textvariable=self.lighting_summary_var,
-            anchor="w",
-            justify="left",
-            wraplength=230,
-            text_color=("#60646c", "#a0a4ab"),
-        ).pack(fill=ctk.X, padx=6, pady=(0, 10))
-
-        processing_actions = ctk.CTkFrame(processing, fg_color="transparent")
-        processing_actions.pack(fill=ctk.X, padx=6, pady=(0, 6))
-        ctk.CTkButton(
-            processing_actions,
-            text="Preview",
-            width=108,
-            fg_color="transparent",
-            border_width=1,
-            command=self.update_page_preview,
-        ).pack(side=ctk.LEFT, padx=(0, 4))
-        ctk.CTkButton(
-            processing_actions,
-            text="Advanced processing",
-            width=108,
-            fg_color="transparent",
-            border_width=1,
-            command=self.open_review_processing_dialog,
-        ).pack(side=ctk.LEFT)
-        self.apply_processing_button = ctk.CTkButton(
-            processing,
-            text="Apply preview to pages",
-            command=self.apply_review_changes,
-        )
-        self.apply_processing_button.pack(fill=ctk.X, padx=6, pady=(0, 14))
+        self._build_stage_controls(processing)
 
         self.inline_editor_host = ctk.CTkFrame(tab)
         self.inline_editor_host.grid_rowconfigure(0, weight=1)
@@ -1537,6 +1006,11 @@ class UnifiedScanApp(ctk.CTk):
             inline_close()
             if self.inline_editor_close_callback is inline_close:
                 return
+        if hasattr(self, "_stage_drafts"):
+            self._save_stage_drafts()
+            if self._stage_commit_job is not None:
+                self.after_cancel(self._stage_commit_job)
+                self._stage_commit_job = None
         self._closing = True
         self.job_cancel_event.set()
         self.stop_preview()
@@ -2453,16 +1927,19 @@ class UnifiedScanApp(ctk.CTk):
 
     def _sync_controls_from_single_committed_page(self) -> None:
         """Load one page's durable recipe so editing one stage preserves all others."""
-        selected = self.page_listbox.curselection()
+        selected = self._selected_entry_indices()
         if len(selected) != 1 or not 0 <= selected[0] < len(self.session.entries):
             self.stage_settings_var.set("Stage settings: document defaults / mixed selection")
             return
         entry = self.session.entries[selected[0]]
         committed = entry.committed_processing
-        if committed is None:
+        draft = self.__dict__.get("_stage_drafts", {}).get(entry.entry_id)
+        if (committed is None and draft is None
+                and not self.__dict__.get("_stage_ready", False)):
             self.stage_settings_var.set("Stage settings: document defaults")
             return
-        request = committed.recipe.to_request()
+        request = (draft if draft is not None else committed.recipe.to_request()
+                   if committed is not None else PageProcessingRequest())
         self._loading_page_recipe = True
         try:
             self.orientation_method_var.set(
@@ -2488,6 +1965,11 @@ class UnifiedScanApp(ctk.CTk):
             self.shadow_method_var.set(
                 self._ui_name_for_method(SHADOW_UI_METHODS, request.shadow_method, "None")
             )
+            if "shadow_strength_var" in self.__dict__:
+                self.shadow_strength_var.set(request.shadow_strength)
+                self._custom_lighting_region = request.shadow_protected_region
+                self.shadow_protected_region_var.set(
+                    "Custom area" if request.shadow_protected_region is not None else "")
             self.postprocess_var.set(request.postprocess_name)
             settings = request.preprocess_settings
             if settings is not None:
@@ -2599,8 +2081,13 @@ class UnifiedScanApp(ctk.CTk):
         entry=None,
         preview: bool = False,
         lighting_diagnostics: bool = False,
+        use_stage_draft: bool = True,
     ) -> PageProcessingRequest:
         self._last_processing_cache_hits = ()
+        drafts = self.__dict__.get("_stage_drafts", {})
+        if use_stage_draft and entry is not None and entry.entry_id in drafts:
+            return replace(drafts[entry.entry_id], stage_cache=self.processing_cache,
+                           page_dpi=100 if preview else drafts[entry.entry_id].page_dpi)
         dewarp_method = DEWARP_UI_METHODS.get(
             self.dewarp_method_var.get(),
             DEWARP_METHOD_NONE,
@@ -2623,6 +2110,10 @@ class UnifiedScanApp(ctk.CTk):
             dewarp_model=self._entry_dewarp_model(entry),
             dewarp_already_applied=self._entry_was_dewarped(entry, dewarp_method),
             shadow_method=SHADOW_UI_METHODS.get(self.shadow_method_var.get(), SHADOW_METHOD_NONE),
+            shadow_strength=(self.shadow_strength_var.get()
+                             if "shadow_strength_var" in self.__dict__ else 1.0),
+            shadow_protected_region=(self._lighting_region()
+                                     if "shadow_protected_region_var" in self.__dict__ else None),
             postprocess_name=self.postprocess_var.get(),
             preprocess_settings=self._current_preprocess_settings(),
             page_layout=PAGE_LAYOUT_UI_METHODS.get(self.page_layout_var.get(), "none"),
@@ -2770,6 +2261,7 @@ class UnifiedScanApp(ctk.CTk):
         return process_loaded_items([(base_name, frame)], options=options)
 
     def _ingest_page_results(self, results: list[PageResult]) -> None:
+        previous_ids = {entry.entry_id for entry in self.session.entries}
         for result in results:
             self.session.add_image_with_contour(
                 name=result.name,
@@ -2783,6 +2275,9 @@ class UnifiedScanApp(ctk.CTk):
                 needs_review=result.needs_review,
                 review_reasons=result.review_reasons,
             )
+
+        self._automate_new_entries([entry for entry in self.session.entries
+                                    if entry.entry_id not in previous_ids])
 
     def _ingest_staged_import_pages(self, pages: list[_StagedImportPage]) -> None:
         """Publish a fully staged import to the session or roll it back logically."""
@@ -2807,6 +2302,9 @@ class UnifiedScanApp(ctk.CTk):
             for entry_id in reversed(added_entry_ids):
                 self.session.remove_entry(entry_id)
             raise
+
+        self._automate_new_entries([entry for entry in self.session.entries
+                                    if entry.entry_id in added_entry_ids])
 
     def _detect_single_page(self, frame: np.ndarray, *, name: str) -> PageResult:
         """Run detection on a single frame (no spread split) and return one PageResult."""
@@ -3568,8 +3066,21 @@ class UnifiedScanApp(ctk.CTk):
         keep_entry_ids: Iterable[str] | None = None,
     ) -> None:
         selected_entry_ids = set(keep_entry_ids or ())
+        if not selected_entry_ids and keep_index is not None and self.session.entries:
+            keep_index = max(0, min(keep_index, len(self.session.entries) - 1))
+            selected_entry_ids.add(self.session.entries[keep_index].entry_id)
         self.page_listbox.delete(0, tk.END)
+        self._visible_page_ids = []
+        filter_var = self.__dict__.get("page_filter_var")
+        page_filter = filter_var.get() if filter_var is not None else "All pages"
+        workspace = self.__dict__.get("document_workspace") or DocumentWorkspace(self.session)
+        workspace.set_filter({"All pages": "all", "Needs review": "attention",
+                              "Custom settings": "custom"}[page_filter])
+        visible_ids = {row.entry_id for row in workspace.rows(
+            error_ids=self.__dict__.get("_stage_errors", {}))}
         for idx, entry in enumerate(self.session.entries, start=1):
+            if entry.entry_id not in visible_ids:
+                continue
             if _entry_has_crop_proposal(entry):
                 tag = "  [crop proposal]"
             elif bool(getattr(entry, "needs_review", False)):
@@ -3579,6 +3090,7 @@ class UnifiedScanApp(ctk.CTk):
             else:
                 tag = ""
             self.page_listbox.insert(tk.END, f"{idx:03d}  {entry.name}{tag}")
+            self._visible_page_ids.append(entry.entry_id)
 
         page_count = len(self.session.entries)
         self.page_count_var.set(f"{page_count} page" if page_count == 1 else f"{page_count} pages")
@@ -3592,26 +3104,39 @@ class UnifiedScanApp(ctk.CTk):
                 button.configure(state=export_state)
 
         if selected_entry_ids:
-            for index, entry in enumerate(self.session.entries):
-                if entry.entry_id in selected_entry_ids:
-                    self.page_listbox.selection_set(index)
-        elif keep_index is not None and len(self.session.entries) > 0:
-            keep_index = max(0, min(keep_index, len(self.session.entries) - 1))
-            self.page_listbox.selection_set(keep_index)
+            self._select_visible_identities(selected_entry_ids)
         self._sync_page_selection_to_session()
         self._update_page_action_states()
         self._sync_controls_from_single_committed_page()
+        self._sync_workspace_summary()
         self.update_page_preview()
 
     def _sync_page_selection_to_session(self) -> None:
-        selected = set(self.page_listbox.curselection())
+        selected = set(self._selected_entry_indices())
         for idx, entry in enumerate(self.session.entries):
             entry.selected = idx in selected
 
     def on_page_select(self, _event=None) -> None:
+        selected_ids = tuple(self.session.entries[i].entry_id
+                             for i in self._selected_entry_indices())
+        close = self.inline_editor_close_callback
+        if close is not None and not getattr(self, "_stage_navigation", False):
+            self._stage_navigation = True
+            try:
+                close()
+                if self.inline_editor_close_callback is close:
+                    return
+                self.page_listbox.selection_clear(0, tk.END)
+                self._select_visible_identities(selected_ids)
+            finally:
+                self._stage_navigation = False
         self._sync_page_selection_to_session()
         self._update_page_action_states()
         self._sync_controls_from_single_committed_page()
+        if self.__dict__.get("_stage_ready", False):
+            self._sync_split_stage_preview()
+        self._refresh_stage_status()
+        self._sync_workspace_summary()
         self.update_page_preview()
 
     def _update_page_action_states(self) -> None:
@@ -3675,6 +3200,7 @@ class UnifiedScanApp(ctk.CTk):
 
     def _on_page_drag_start(self, event) -> None:
         index = self._page_index_at_y(event.y)
+        index = self._session_index_for_row(index) if index is not None else None
         selected_indexes = self._selected_entry_indices()
         if index is not None and index not in selected_indexes:
             selected_indexes = [index]
@@ -3704,6 +3230,9 @@ class UnifiedScanApp(ctk.CTk):
         if drop_position is None:
             return "break"
         target_index, place_after = drop_position
+        target_index = self._session_index_for_row(target_index)
+        if target_index is None:
+            return "break"
         entry_ids = tuple(state["entry_ids"])
         target_entry_id = self.session.entries[target_index].entry_id
         if self.session.reorder_entries(
@@ -3789,10 +3318,12 @@ class UnifiedScanApp(ctk.CTk):
                 padx=8,
                 pady=8,
             )
+        self._sync_workspace_summary()
 
     def update_page_preview(self) -> None:
+        self._refresh_stage_status()
         self._cancel_review_page_preview()
-        selected = self.page_listbox.curselection()
+        selected = self._selected_entry_indices()
         if len(selected) != 1:
             self._clear_preview_label(self.page_preview_before_label)
             self._clear_preview_label(self.page_preview_after_label)
@@ -3851,7 +3382,7 @@ class UnifiedScanApp(ctk.CTk):
             self.page_preview_before_photo = None
             self.page_preview_before_image = None
 
-        if mode in {"Processed", "Compare"}:
+        if mode in {"Processed", "Compare"} or self.active_stage not in {"result", "spread"}:
             self.page_preview_after_image = None
             fast_preview = bool(self.lightweight_preview_var.get())
             # Reading one committed generation on Tk is quick; all expensive
@@ -3859,6 +3390,37 @@ class UnifiedScanApp(ctk.CTk):
             try:
                 source = self._review_source_image(entry, fast_preview=fast_preview).copy()
                 request = self._processing_request(entry=entry, preview=fast_preview)
+                stage_input_request = None
+                active_stage = getattr(self, "active_stage", "result")
+                if active_stage not in {"result", "spread"}:
+                    # Stage views begin with the source, not an already warped
+                    # preview; the recipe applies perspective exactly once.
+                    source = (entry.preview_original_image if fast_preview
+                              else entry.original_image).copy()
+                    request = self._page_stage_request(entry)
+                    if fast_preview:
+                        points = request.perspective_points
+                        if points is not None:
+                            scaled = scale_contour(np.asarray(points, dtype=np.float32),
+                                src_shape=entry.original_image.shape[:2],
+                                dst_shape=source.shape[:2])
+                            points = tuple((float(x), float(y)) for x, y in scaled)
+                        request = replace(request, page_dpi=100, perspective_points=points)
+                    stage_input_request, request = stage_preview_requests(request, active_stage)
+                    self.page_preview_before_title.configure(text="Stage input")
+                    self.page_preview_after_title.configure(text="Stage output")
+                elif active_stage == "result" and entry.committed_processing is not None:
+                    source = (entry.preview_original_image if fast_preview
+                              else entry.original_image).copy()
+                    request = self._page_stage_request(entry)
+                    if fast_preview:
+                        points = request.perspective_points
+                        if points is not None:
+                            scaled = scale_contour(np.asarray(points, dtype=np.float32),
+                                src_shape=entry.original_image.shape[:2], dst_shape=source.shape[:2])
+                            points = tuple((float(x), float(y)) for x, y in scaled)
+                        request = replace(request, page_dpi=100, perspective_points=points)
+                    self.page_preview_before_title.configure(text="Original")
             except Exception as exc:
                 message = f"Preview failed: {exc}"
                 self._set_preview_message(self.page_preview_after_label, message)
@@ -3881,6 +3443,7 @@ class UnifiedScanApp(ctk.CTk):
                     request,
                     cancel_event,
                     split_ratio,
+                    stage_input_request,
                 ),
             )
         else:
@@ -3948,6 +3511,7 @@ class UnifiedScanApp(ctk.CTk):
         request: PageProcessingRequest,
         cancel_event: threading.Event,
         split_ratio: float | None = None,
+        stage_input_request: PageProcessingRequest | None = None,
     ) -> None:
         self.review_preview_job = None
         if self._closing or generation != self.review_preview_generation:
@@ -3962,6 +3526,7 @@ class UnifiedScanApp(ctk.CTk):
                     request,
                     cancel_event,
                     split_ratio,
+                    stage_input_request,
                 ),
             )
             return
@@ -3973,6 +3538,10 @@ class UnifiedScanApp(ctk.CTk):
                     result = process_document_page(source, processing_request)
                     result_image = result.image
                     diagnostics = result.diagnostics
+                    if stage_input_request is not None:
+                        before_result = process_document_page(source, replace(
+                            stage_input_request, cancel_cb=cancel_event.is_set))
+                        diagnostics = (diagnostics, before_result.image)
                 else:
                     left_source, right_source = _split_at_ratio(source, split_ratio)
                     left_result = process_document_page(left_source, processing_request)
@@ -4025,6 +3594,13 @@ class UnifiedScanApp(ctk.CTk):
         self.page_preview_after_label.configure(image=after_photo, text="")
         self.page_preview_after_photo = after_photo
         self.page_preview_after_image = image
+        if isinstance(diagnostics, tuple):
+            diagnostics, stage_input_image = diagnostics
+            if self.preview_mode_var.get() in {"Original", "Compare"}:
+                self.page_preview_before_image = stage_input_image
+                photo = self._to_ctk_photo_for_label(stage_input_image, self.page_preview_before_label)
+                self.page_preview_before_label.configure(image=photo, text="")
+                self.page_preview_before_photo = photo
         if diagnostics is not None:
             dewarp = diagnostics.dewarp
             if dewarp.applied:
@@ -4054,7 +3630,7 @@ class UnifiedScanApp(ctk.CTk):
         self._set_preview_message(label, message)
 
     def _single_selected_index(self) -> int | None:
-        selected = self.page_listbox.curselection()
+        selected = self._selected_entry_indices()
         if len(selected) != 1:
             return None
         return selected[0]
@@ -4395,7 +3971,6 @@ class UnifiedScanApp(ctk.CTk):
         if self.inline_editor_host is None:
             raise RuntimeError("Workspace editor host is unavailable.")
         for frame in (
-            self.workspace_page_list_frame,
             self.workspace_preview_frame,
             self.workspace_processing_frame,
         ):
@@ -4403,9 +3978,9 @@ class UnifiedScanApp(ctk.CTk):
         for child in self.inline_editor_host.winfo_children():
             child.destroy()
         self.inline_editor_host.grid(
-            row=0,
-            column=0,
-            columnspan=3,
+            row=1,
+            column=1,
+            columnspan=2,
             sticky="nsew",
             padx=10,
             pady=10,
@@ -4803,7 +4378,7 @@ class UnifiedScanApp(ctk.CTk):
             _redraw()
             _render_corrected_preview()
 
-        def _apply_current() -> None:
+        def _apply_current() -> bool:
             _entry_index, entry = _current_entry()
             try:
                 points = view_state["points"]
@@ -4816,8 +4391,10 @@ class UnifiedScanApp(ctk.CTk):
                 dirty_entry_ids.discard(entry.entry_id)
                 self.refresh_page_list(keep_entry_ids=(entry.entry_id,))
                 self._set_status(f"Applied perspective crop to {entry.name}.")
+                return True
             except Exception as exc:
                 messagebox.showerror("Auto Crop Error", str(exc))
+                return False
 
         def _apply_all():
             try:
@@ -4839,11 +4416,17 @@ class UnifiedScanApp(ctk.CTk):
                 messagebox.showerror("Auto Crop Error", str(exc))
 
         def _prev_page():
+            _idx, page = _current_entry()
+            if page.entry_id in dirty_entry_ids and not _apply_current():
+                return
             if state["index"] > 0:
                 state["index"] -= 1
                 _load_current_entry()
 
         def _next_page():
+            _idx, page = _current_entry()
+            if page.entry_id in dirty_entry_ids and not _apply_current():
+                return
             if state["index"] < len(entries) - 1:
                 state["index"] += 1
                 _load_current_entry()
@@ -4902,7 +4485,10 @@ class UnifiedScanApp(ctk.CTk):
                 command=_apply_all,
             ).pack(side=ctk.LEFT, padx=6)
 
-        def _close_editor() -> None:
+        def _close_editor(save=True) -> None:
+            _idx, page = _current_entry()
+            if save and page.entry_id in dirty_entry_ids and not _apply_current():
+                return
             if self.corner_resize_job is not None:
                 win.after_cancel(self.corner_resize_job)
                 self.corner_resize_job = None
@@ -4917,12 +4503,14 @@ class UnifiedScanApp(ctk.CTk):
             self.inline_editor_close_callback = None
             win.destroy()
             self.refresh_page_list(keep_entry_ids=selected_entry_ids)
-            if dirty_entry_ids:
+            if dirty_entry_ids and not save:
                 self._set_status(
                     f"Closed corner editor without applying {len(dirty_entry_ids)} pending edit(s)."
                 )
             self._hide_inline_geometry_editor()
 
+        ctk.CTkButton(controls, text="Cancel", width=80,
+                      command=lambda: _close_editor(False)).pack(side=ctk.RIGHT, padx=6)
         self.corner_close_button = ctk.CTkButton(
             controls,
             text="Done",
@@ -4935,6 +4523,8 @@ class UnifiedScanApp(ctk.CTk):
         win.after_idle(_load_current_entry)
 
     def open_manual_corners_editor(self) -> None:
+        if not self._ensure_stage_ready_for_editor(self.open_manual_corners_editor):
+            return
         index, entry = self._single_selected_entry()
         if entry is None or index is None:
             self._set_status("Select exactly one page for manual corner edit.")
@@ -4946,6 +4536,8 @@ class UnifiedScanApp(ctk.CTk):
         )
 
     def open_current_geometry_corners_editor(self) -> None:
+        if not self._ensure_stage_ready_for_editor(self.open_current_geometry_corners_editor):
+            return
         index, entry = self._single_selected_entry()
         if entry is None or index is None:
             self._set_status("Select exactly one page for additional perspective correction.")
@@ -4958,6 +4550,8 @@ class UnifiedScanApp(ctk.CTk):
         )
 
     def open_auto_crop_editor(self) -> None:
+        if not self._ensure_stage_ready_for_editor(self.open_auto_crop_editor):
+            return
         indices = self._selected_entry_indices()
         if not indices:
             indices = list(range(len(self.session.entries)))
@@ -5058,9 +4652,8 @@ class UnifiedScanApp(ctk.CTk):
         )
 
     def _selected_entry_indices(self) -> list[int]:
-        indexes = list(self.page_listbox.curselection())
-        valid = [idx for idx in indexes if 0 <= idx < len(self.session.entries)]
-        return valid
+        return [index for row in self.page_listbox.curselection()
+                if (index := self._session_index_for_row(row)) is not None]
 
     def rotate_selected_left(self) -> None:
         indices = self._selected_entry_indices()
@@ -5101,6 +4694,8 @@ class UnifiedScanApp(ctk.CTk):
         self._set_status(f"Rotated {len(indices)} page(s) right.")
 
     def _clear_pending_split_preview(self) -> None:
+        positions = self.__dict__.get("_stage_split_positions", {})
+        positions.pop(self.pending_split_entry_id, None)
         self.pending_split_entry_id = None
         self.pending_split_ratio = None
         self.pending_split_revision = None
@@ -5111,12 +4706,17 @@ class UnifiedScanApp(ctk.CTk):
         title = getattr(self, "page_preview_after_title", None)
         if title is not None:
             title.configure(text="Processed preview")
+        if self.__dict__.get("_stage_ready", False):
+            self._save_stage_drafts()
 
     def _activate_split_preview(self, entry, ratio: float) -> None:
         ratio = float(np.clip(ratio, 0.05, 0.95))
         self.pending_split_entry_id = entry.entry_id
         self.pending_split_ratio = ratio
         self.pending_split_revision = entry.revision
+        if self.__dict__.get("_stage_ready", False):
+            self._stage_split_positions[entry.entry_id] = (entry.revision, ratio)
+            self._save_stage_drafts()
         self.split_preview_var.set(f"Split: 2 pages at {ratio * 100:.1f}%")
         self.apply_split_button.configure(state=tk.NORMAL)
         self.preview_mode_var.set("Compare")
@@ -5125,6 +4725,8 @@ class UnifiedScanApp(ctk.CTk):
         self._set_status("Split preview ready: original spread and two output pages.")
 
     def open_split_editor(self) -> None:
+        if not self._ensure_stage_ready_for_editor(self.open_split_editor):
+            return
         index, entry = self._single_selected_entry()
         if entry is None or index is None:
             self._set_status("Select exactly one spread to adjust its split.")
@@ -5343,7 +4945,9 @@ class UnifiedScanApp(ctk.CTk):
             render_output()
             status.set(f"Automatic split position: {detected_ratio * 100:.1f}%")
 
-        def close_editor() -> None:
+        def close_editor(save=True) -> None:
+            if save:
+                self._activate_split_preview(entry, float(state["ratio"]))
             if self.split_resize_job is not None:
                 window.after_cancel(self.split_resize_job)
                 self.split_resize_job = None
@@ -5385,7 +4989,7 @@ class UnifiedScanApp(ctk.CTk):
             text="Cancel",
             fg_color="transparent",
             border_width=1,
-            command=close_editor,
+            command=lambda: close_editor(False),
         )
         self.split_editor_close_button.pack(side=ctk.RIGHT, padx=8)
         self.inline_editor_close_callback = close_editor
@@ -5543,6 +5147,8 @@ class UnifiedScanApp(ctk.CTk):
         )
 
     def open_dewarp_points_editor(self) -> None:
+        if not self._ensure_stage_ready_for_editor(self.open_dewarp_points_editor):
+            return
         index, entry = self._single_selected_entry()
         if entry is None or index is None:
             self._set_status("Select exactly one page to adjust dewarp points.")
@@ -6076,8 +5682,15 @@ class UnifiedScanApp(ctk.CTk):
             render_corrected()
             status.set("Neutral correction model. The page will not be locally warped.")
 
-        def apply_points() -> None:
+        initial_editor_curves = tuple(
+            (float(curve["anchor"]), tuple(curve["points"])) for curve in state["curves"])
+
+        def apply_points() -> bool:
             try:
+                # Validate and render before publishing curves or pixels. A
+                # rejected map must leave the previous stable page unchanged.
+                request = adjusted_request()
+                result = process_document_page(entry.original_image, request)
                 entry.set_dewarp_control_curves(
                     [(float(curve["anchor"]), curve["points"]) for curve in state["curves"]]
                 )
@@ -6089,8 +5702,15 @@ class UnifiedScanApp(ctk.CTk):
                     ),
                     self.dewarp_method_var.get(),
                 )
-                self.dewarp_method_var.set(method_label)
-                diagnostics = self._commit_processing_request(entry, adjusted_request())
+                self._loading_page_recipe = True
+                try:
+                    self.dewarp_method_var.set(method_label)
+                finally:
+                    self._loading_page_recipe = False
+                entry.current_image = result.image
+                entry.committed_processing = CommittedPageProcessing.from_result(
+                    request, result.diagnostics, result.image)
+                diagnostics = result.diagnostics.dewarp
                 self.refresh_page_list(keep_entry_ids=(entry.entry_id,))
                 self._set_status(
                     f"Saved 3 dewarp curves; "
@@ -6099,11 +5719,18 @@ class UnifiedScanApp(ctk.CTk):
                 self.geometry_summary_var.set(
                     f"Wave applied: 3 regional curves, {diagnostics.max_displacement_px:.1f}px"
                 )
-                close_editor()
+                close_editor(False)
+                return True
             except Exception as exc:
                 messagebox.showerror("Dewarp Control Points", str(exc))
+                return False
 
-        def close_editor() -> None:
+        def close_editor(save=True) -> None:
+            current_curves = tuple(
+                (float(curve["anchor"]), tuple(curve["points"])) for curve in state["curves"])
+            if save and current_curves != initial_editor_curves:
+                apply_points()
+                return
             if self.dewarp_resize_job is not None:
                 window.after_cancel(self.dewarp_resize_job)
                 self.dewarp_resize_job = None
@@ -6153,7 +5780,7 @@ class UnifiedScanApp(ctk.CTk):
         self.dewarp_remove_point_button.pack(side=ctk.LEFT, padx=8)
         self.dewarp_apply_points_button = ctk.CTkButton(
             actions,
-            text="Apply points",
+            text="Done",
             command=apply_points,
         )
         self.dewarp_apply_points_button.pack(side=ctk.RIGHT)
@@ -6162,7 +5789,7 @@ class UnifiedScanApp(ctk.CTk):
             text="Cancel",
             fg_color="transparent",
             border_width=1,
-            command=close_editor,
+            command=lambda: close_editor(False),
         )
         self.dewarp_close_button.pack(side=ctk.RIGHT, padx=8)
         self.inline_editor_close_callback = close_editor
@@ -6492,6 +6119,9 @@ class UnifiedScanApp(ctk.CTk):
             snapshot_dir.cleanup()
 
     def _entries_for_export(self):
+        if self.__dict__.get("_stage_drafts", {}) or self.__dict__.get("_stage_errors", {}):
+            raise ValueError("Pages have pending or failed stage changes. "
+                             "Wait for recalculation, retry, or discard changes before export.")
         if self.export_scope_var.get() == "Selected pages":
             self._sync_page_selection_to_session()
             entries = self.session.selected_entries()

@@ -1,5 +1,12 @@
 # Quality-first model evaluation
 
+The [2026-10-03 experiments](model_experiments_2026-10-03.md) add a reproducible runner,
+blind review, a real local GPU run of DocDiff and lighting approach comparisons. DocDiff
+improved synthetic blur cases but altered clean controls; it was not promoted to production.
+The [primary-source research refresh](model_research_2026-10-03.md) records additional leads
+and distinguishes published artifacts from locally verified inference. Older evidence below
+retains its original dates and datasets.
+
 UniScan ranks document models by measured output quality, not by licence family. GPL, AGPL,
 non-commercial, research-only, proprietary and unknown/custom terms do not remove a candidate from
 the benchmark. Licence metadata is recorded in the report so that the chosen model can be delivered

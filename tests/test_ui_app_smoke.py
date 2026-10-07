@@ -58,7 +58,7 @@ def test_gui_constructs_with_all_tabs_and_closes_cleanly(tmp_path, monkeypatch) 
         assert app.preprocess_preset_var.get() == "Document"
         assert app.dewarp_method_var.get() == "Automatic (validated)"
         assert app.geometry_summary_var.get() == "Wave preview: pending"
-        assert app.apply_processing_button.cget("text") == "Apply preview to pages"
+        assert app.apply_processing_button.cget("text") == "Save / retry changes"
         assert app.deskew_method_var.get() == "Hybrid (recommended)"
         assert app.binarization_method_var.get() == "None"
         assert app.despeckle_strength_var.get() == "None"
@@ -237,8 +237,9 @@ def test_gui_constructs_with_all_tabs_and_closes_cleanly(tmp_path, monkeypatch) 
         )
         app.corner_next_button.invoke()
         app.update()
-        assert first_entry.entry_id in app.corner_editor_state["dirty_entry_ids"]
-        assert first_entry.detected_backend is None
+        assert first_entry.entry_id not in app.corner_editor_state["dirty_entry_ids"]
+        assert first_entry.detected_backend == "manual"
+        assert first_entry.committed_processing.recipe.perspective_points is not None
         np.testing.assert_array_equal(first_entry.original_image, first)
         assert app.corner_meta_var.get().startswith("2/2  second.png")
         assert app.corner_prev_button.cget("state") == "normal"
@@ -264,7 +265,7 @@ def test_gui_constructs_with_all_tabs_and_closes_cleanly(tmp_path, monkeypatch) 
         assert second_entry.entry_id not in app.corner_editor_state["dirty_entry_ids"]
         assert second_entry.detected_backend == "manual"
         app.corner_close_button.invoke()
-        assert first_entry.detected_backend is None
+        assert first_entry.detected_backend == "manual"
         np.testing.assert_array_equal(first_entry.original_image, first)
         assert app.inline_editor_host.winfo_manager() == ""
         assert app.workspace_preview_frame.winfo_manager() == "grid"
@@ -559,7 +560,7 @@ def test_gui_constructs_with_all_tabs_and_closes_cleanly(tmp_path, monkeypatch) 
         close_started = True
         assert app._close_wait_job is not None
         assert app.session.store.session_dir.exists()
-        assert not app.autosave_path.exists()
+        assert app.autosave_path.exists()  # pending recipes are durable before waiting
 
         close_release.set()
         _pump_until(app, lambda: app._close_wait_job is None)

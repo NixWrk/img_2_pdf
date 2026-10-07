@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "name": "docdiff-native",
+  "license": "MIT-code; author published restoration weights",
+  "delivery": "external-experiment",
+  "modelIdentity": "{\"denoiser\": \"a97ef81372b20e733a5b52fdb6ec3a338ec045e372846c01798e77736581d983\", \"init\": \"2a1a68010683e9b692034bafb572ec1c476e47c6bd1753d0a086f95e01790fbc\"}",
+  "sourceManifestSha256": "6040d9cb9daa4bd95852ad14fb8d38c21d91591de1beb3a8b04f5876dda4c9b7",
+  "sourceManifestIdentitySha256": "f1b48de2537f43af72edd4cba3b86964793df120b9db0f4b75e1e2c8a7184db7",
+  "codeSha256": "1c9542b96e10492562152ccf7b7a63fde1c0ea4baaa5a7d22c5ba5d52d7680ce",
+  "codeFiles": {
+    "data/docdata.py": "10581fbb4347ca11badbc40d13d8236129da58be997e8876003e935230a22e64",
+    "main.py": "6b33f41871a4c60544383a96c5c6fd63296b05d2fe85cb42c5945e3b9357cb43",
+    "model/DocDiff.py": "7ad026fb16c5f8dea19d9ec7731a94cd2b042405544cb1dbb1b25fc76077012b",
+    "schedule/diffusionSample.py": "e03e1ce4204dcf6be098a0809ada8cb19852dd268a08b1d53678013854df2d95",
+    "schedule/dpm_solver_pytorch.py": "375c53c16074757f8849bf6f146d0dafa4e2a0e1cbcc9c7701331a6f301b7729",
+    "schedule/schedule.py": "d916ae0df5067bbc8ec70ee17ad3bea0617df7851212ddd029e8b390f3663e6b",
+    "src/config.py": "ccef5fe2895da1aeb164569a00fcd54063f029bca30cf6bbd4c662f18210c450",
+    "src/sobel.py": "660f4d547bf7d1d7ecfde9065e718e7d9887350ebeea8bb8505905aa8a78c39e",
+    "src/train.py": "eb78959bba7d0ac72b2e371721a1fb2bc401ed1f968d4c0c47b09f92267a2c13",
+    "src/trainer.py": "da218a8870f821a1fb5f0393c971311d1e34c9fefd1ee587d5ebc9c9d9234343",
+    "utils/marker.py": "ab6321fa95c67c38dbc17bb01dc6594811ed8cf342facd960001f7ad8080920c"
+  },
+  "outputs": {
+    "blur-000": {
+      "path": "00000.png",
+      "latencyMs": 2487.96470000525,
+      "inputSha256": "5c8f1c6125104b286c367f215fe4555569361e55f5ca348b448cda27be9f8a33",
+      "outputSha256": "09b3b2abd6cefb006a2202520d3a1f5898a1935ea4337d38efee72387983ddaf",
+      "cudaPeakAllocatedBytes": 192472064,
+      "seed": 20261003
+    },
+    "blur-001": {
+      "path": "00001.png",
+      "latencyMs": 2253.700500004925,
+      "inputSha256": "b7511497ec1f6627a9b5bfb43bbd99e52152cefcc4bc3723dea14b5e65c682c0",
+      "outputSha256": "d45355d98d5e775936805c0c43e45b1bcb0451853e58e235bedcedc6930e0842",
+      "cudaPeakAllocatedBytes": 193651712,
+      "seed": 20261004
+    },
+    "blur-002": {
+      "path": "00002.png",
+      "latencyMs": 2251.9832999969367,
+      "inputSha256": "cd15d400e3e4ad904418721c6b20d3f93aef1d9535cc8e04231f7198581b3902",
+      "outputSha256": "1c0b5fc3239ab0ffbf37b3d20a0ed175c867c4ae5605929e1d1b4abd4fba90ac",
+      "cudaPeakAllocatedBytes": 193651712,
+      "seed": 20261005
+    },
+    "blur-003": {
+      "path": "00003.png",
+      "latencyMs": 2255.3244000009727,
+      "inputSha256": "73ad46e01824a7b77cc334257ee5fcf5f11fc589658b57a944d05eef72bba00b",
+      "outputSha256": "df785b6f94c7a73c65906e9f199a16451be7c366e32db055086fba1dae64166c",
+      "cudaPeakAllocatedBytes": 193651712,
+      "seed": 20261006
+    },
+    "blur-004": {
+      "path": "00004.png",
+      "latencyMs": 2254.6505000209436,
+      "inputSha256": "d2edead0236097de2dc58b09174e84cc0c1ea448eb0bd162fc771862e3e5588b",
+      "outputSha256": "3f5795865396ff9aa3219d98d87cfc0701c65828e06f08ce96f83c5dea3a659e",
+      "cudaPeakAllocatedBytes": 193651712,
+      "seed": 20261007
+    },
+    "blur-005": {
+      "path": "00005.png",
+      "latencyMs": 2253.090099984547,
+      "inputSha256": "c8ef56b8af99fc9443fe32ee7b98f6d93fdcefa324fd880263403021d2b82c5e",
+      "outputSha256": "34ac7b3c0371618dd88c7dded39b98214dfbfa55dea636913c90a3f3d2a0d882",
+      "cudaPeakAllocatedBytes": 193651712,
+      "seed": 20261008
+    }
+  },
+  "sourceRevision": "f422a3af10657eeabeca90f2e862d88c72725845",
+  "adapterSha256": "f3b1774cb008391923f3e5e32a570655397cd38ae8df57a5ffb44d9ef57653eb",
+  "runtime": {
+    "python": "3.11.0 (main, Oct 24 2022, 18:26:48) [MSC v.1933 64 bit (AMD64)]",
+    "torch": "2.11.0+cu126",
+    "numpy": "2.2.6",
+    "opencv": "4.11.0",
+    "cuda": "12.6",
+    "device": "NVIDIA GeForce GTX 1070",
+    "steps": 100,
+    "schedule": "linear",
+    "sampler": "author GaussianDiffusion pre_ori=True, float32 eval",
+    "seed": 20261003,
+    "preprocessing": "native RGB; replicate pad right/bottom to multiple of8; crop padding",
+    "timing": "GPU-synchronized sampling; excludes startup, decode, upload and file write",
+    "memory": "CUDA allocated peak per case; includes resident model, excludes driver/reserved/system"
+  }
+}

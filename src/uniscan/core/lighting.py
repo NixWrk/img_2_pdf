@@ -110,12 +110,49 @@ def _docshadow_candidate(image: np.ndarray) -> tuple[np.ndarray | None, str | No
         return None, f"docshadow_failed:{type(exc).__name__}"
 
 
+def normalize_shadow_options(
+    strength: float,
+    protected_region: tuple[float, float, float, float] | None,
+) -> tuple[float, tuple[float, float, float, float] | None]:
+    """Validate strength and normalized (left, top, right, bottom) bounds."""
+    if isinstance(strength, bool) or not isinstance(strength, (int, float)):
+        raise ValueError("Shadow strength must be a finite number between 0 and 1.")
+    strength = float(strength)
+    if not np.isfinite(strength) or not 0.0 <= strength <= 1.0:
+        raise ValueError("Shadow strength must be a finite number between 0 and 1.")
+    if protected_region is None:
+        return strength, None
+    try:
+        bounds = np.asarray(protected_region, dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Shadow protected region must be normalized rectangle bounds.") from exc
+    if (
+        bounds.shape != (4,)
+        or not np.isfinite(bounds).all()
+        or np.any(bounds < 0.0)
+        or np.any(bounds > 1.0)
+        or bounds[0] >= bounds[2]
+        or bounds[1] >= bounds[3]
+    ):
+        raise ValueError("Shadow protected region must satisfy 0 <= left < right <= 1 "
+                         "and 0 <= top < bottom <= 1.")
+    return strength, tuple(float(value) for value in bounds)
+
+
 def remove_document_shadows(
     image: np.ndarray,
     *,
     method: str = SHADOW_METHOD_NONE,
+    strength: float = 1.0,
+    protected_region: tuple[float, float, float, float] | None = None,
 ) -> tuple[np.ndarray, ShadowDiagnostics]:
-    """Even out page lighting without changing geometry or page content."""
+    """Blend correction by strength, preserving normalized rectangle bounds.
+
+    The protected region uses (left, top, right, bottom) in the input page.
+    Automatic acceptance validates the full candidate before manual blending.
+    Diagnostics describe the actual returned pixels.
+    """
+    strength, protected_region = normalize_shadow_options(strength, protected_region)
     normalized = method.strip().lower()
     if normalized not in SHADOW_METHOD_CHOICES:
         raise ValueError(f"Unsupported shadow removal method: {method}")
@@ -132,6 +169,20 @@ def remove_document_shadows(
         after: LightingDiagnostics | None,
         reason: str | None,
     ) -> tuple[np.ndarray, ShadowDiagnostics]:
+        if selected != SHADOW_METHOD_NONE:
+            if strength != 1.0:
+                result = cv2.addWeighted(image, 1.0 - strength, result, strength, 0.0)
+            if protected_region is not None:
+                left, top, right, bottom = protected_region
+                height, width = image.shape[:2]
+                result = result.copy()
+                x0, x1 = int(np.floor(left * width)), int(np.ceil(right * width))
+                y0, y1 = int(np.floor(top * height)), int(np.ceil(bottom * height))
+                result[y0:y1, x0:x1] = image[y0:y1, x0:x1]
+            if np.array_equal(result, image):
+                selected = SHADOW_METHOD_NONE
+                reason = "no_pixel_change"
+            after = analyze_lighting(result)
         measured = after if after is not None else before
         return result, ShadowDiagnostics(
             method=normalized,
@@ -146,8 +197,15 @@ def remove_document_shadows(
             reason=reason,
         )
 
+    if strength == 0.0:
+        return finish(image.copy(), selected=SHADOW_METHOD_NONE, after=None,
+                      reason="zero_strength")
+    if protected_region == (0.0, 0.0, 1.0, 1.0):
+        return finish(image.copy(), selected=SHADOW_METHOD_NONE, after=None,
+                      reason="fully_protected")
+
     if normalized == SHADOW_METHOD_CLASSICAL:
-        candidate = correct_illumination(image)
+        candidate = correct_illumination(image.copy())
         return finish(
             candidate,
             selected=SHADOW_METHOD_CLASSICAL,
@@ -156,7 +214,7 @@ def remove_document_shadows(
         )
 
     if normalized == SHADOW_METHOD_DOCSHADOW:
-        candidate, failure = _docshadow_candidate(image)
+        candidate, failure = _docshadow_candidate(image.copy())
         if candidate is None:
             return finish(image.copy(), selected=SHADOW_METHOD_NONE, after=None, reason=failure)
         return finish(
@@ -177,7 +235,7 @@ def remove_document_shadows(
         )
 
     reasons: list[str] = []
-    candidate, failure = _docshadow_candidate(image)
+    candidate, failure = _docshadow_candidate(image.copy())
     if candidate is not None:
         after = analyze_lighting(candidate)
         rejection = _rejection_reason(image, candidate, before, after)
@@ -187,7 +245,7 @@ def remove_document_shadows(
     elif failure:
         reasons.append(failure)
 
-    fallback = correct_illumination(image)
+    fallback = correct_illumination(image.copy())
     after = analyze_lighting(fallback)
     rejection = _rejection_reason(image, fallback, before, after)
     if rejection is None:

@@ -1,5 +1,10 @@
 # Model tournament
 
+For executable local profiles, external model adapters, preservation controls and blind human
+ratings, use the [experiment workflow and 2026-10-03 pilots](model_experiments_2026-10-03.md).
+`uniscan experiment` builds candidate outputs and calls this tournament; a metric winner does
+not automatically change the desktop model.
+
 `uniscan benchmark-models` compares already-generated images from any number of models against the
 same paired references. Inference can happen in the standard UniScan environment, a separate
 PyTorch/CUDA environment, a container or a remote workstation. No candidate licence family is used

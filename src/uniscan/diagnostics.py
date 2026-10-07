@@ -20,13 +20,12 @@ from uniscan.model_assets import model_asset, verify_model_asset
 
 RUNTIME_MODULES = (
     "cv2",
-    "customtkinter",
+    "PySide6.QtWidgets",
     "img2pdf",
     "numpy",
     "onnxruntime",
     "PIL",
     "pypdfium2",
-    "tkinterdnd2",
 )
 
 
@@ -221,20 +220,18 @@ def _bundled_model_checks() -> tuple[DiagnosticCheck, ...]:
 
 
 def _gui_runtime_check() -> DiagnosticCheck:
-    """Create a real TkDND root so frozen native payload failures are observable."""
-    root = None
+    """Initialize the portable GUI runtime and its platform plugin."""
     try:
-        from tkinterdnd2 import TkinterDnD
+        from PySide6.QtWidgets import QApplication, QWidget
 
-        root = TkinterDnD.Tk()
-        root.withdraw()
-        root.update_idletasks()
-        return DiagnosticCheck("gui-runtime", True, "Tk and native TkDND initialized")
+        application = QApplication.instance() or QApplication([])
+        probe = QWidget()
+        probe.resize(320, 240)
+        application.processEvents()
+        probe.close()
+        return DiagnosticCheck("gui-runtime", True, "Qt initialized with " + application.platformName())
     except Exception as exc:
         return DiagnosticCheck("gui-runtime", False, str(exc))
-    finally:
-        if root is not None:
-            root.destroy()
 
 
 def run_diagnostics(

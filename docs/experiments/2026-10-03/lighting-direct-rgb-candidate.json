@@ -1,0 +1,172 @@
+{
+  "schemaVersion": 1,
+  "name": "lighting-direct-rgb",
+  "delivery": "experiment-only",
+  "license": "record-model-terms-separately",
+  "modelIdentity": "{\"docshadow\": \"docshadow:sha256:8c09b9320a0fb3c53806cdf9cb8410b3706c77caed81f4ec1cb0bf2cbd14b049:120041674\"}",
+  "models": {
+    "docshadow": "docshadow:sha256:8c09b9320a0fb3c53806cdf9cb8410b3706c77caed81f4ec1cb0bf2cbd14b049:120041674"
+  },
+  "profile": "lighting-direct-rgb",
+  "description": "Experimental direct low-resolution model pixels, resized",
+  "recipe": {
+    "schema_version": 4,
+    "orientation_method": "none",
+    "perspective_points": null,
+    "deskew_method": "none",
+    "deskew_angle_degrees": null,
+    "dewarp_method": "none",
+    "dewarp_model": null,
+    "dewarp_already_applied": false,
+    "uvdoc_cache_home": null,
+    "auto_dewarp_uvdoc": false,
+    "auto_dewarp_uvdoc_grid": true,
+    "shadow_method": "none",
+    "postprocess_name": "None",
+    "preprocess_settings": null,
+    "page_layout": "none",
+    "page_dpi": 300,
+    "page_margin_mm": 10.0,
+    "horizontal_alignment": "center",
+    "vertical_alignment": "center",
+    "lighting_diagnostics": false,
+    "source_fingerprint": null,
+    "stage_order": "orientation,dewarp,deskew,lighting,cleanup,layout",
+    "migration_reason": null,
+    "shadow_strength": 1.0,
+    "shadow_protected_region": null
+  },
+  "implementationSha256": "e6e3874c52475ddd8278f27462391445a3e524e67df077bb57501fb730fc8924",
+  "sourceManifestSha256": "b0f13e0f051203fc56546007bbc9473aac73680f20c8c0d9556827b9521537a4",
+  "sourceManifestIdentitySha256": "7ad0ef2756763c83f6baed72c8103ce1af45bfc5b34e0b23443575fef4e3ffca",
+  "runtime": {
+    "python": "3.11.0",
+    "platform": "Windows-10-10.0.19045-SP0",
+    "opencv": "4.13.0",
+    "numpy": "2.4.6",
+    "timing": "wall-clock processing only; first case includes lazy model initialization",
+    "memory": "not measured; Python allocation is not total model memory"
+  },
+  "outputs": {
+    "lighting-01": {
+      "path": "00000.png",
+      "latencyMs": 298.3591000083834,
+      "inputSha256": "4ae476a67ad7e0c48a784a3a31f38861adb9148b0c95d9be01b729e11466701e",
+      "outputSha256": "e037817bfcb31a739cce60518cf92a25da48275936c60256566aabe1a91609a2",
+      "diagnostics": {
+        "applied": true,
+        "reason": "experimental_direct_model_pixels"
+      }
+    },
+    "lighting-02": {
+      "path": "00001.png",
+      "latencyMs": 294.3929000175558,
+      "inputSha256": "fad18fd78ec390ce95e202d00dd49569ce5e97c9f92f2742caa14c54e4b29513",
+      "outputSha256": "3ea32c759368003e1624bab463cae7162928a1fddd4234076339c5e445515aa9",
+      "diagnostics": {
+        "applied": true,
+        "reason": "experimental_direct_model_pixels"
+      }
+    },
+    "lighting-03": {
+      "path": "00002.png",
+      "latencyMs": 302.4211000010837,
+      "inputSha256": "bbb699c4e8a943e4c5ea4c1647357dbdc1afb304b12d553a1c1d65d038cef410",
+      "outputSha256": "0b32250b0d6f0f81cf3fc647481fa16a7c3ad5ba104ac99039c1c09a7ad3ca5f",
+      "diagnostics": {
+        "applied": true,
+        "reason": "experimental_direct_model_pixels"
+      }
+    },
+    "lighting-04": {
+      "path": "00003.png",
+      "latencyMs": 284.01730000041425,
+      "inputSha256": "6404491b22a59d3e9506c67934280309a94b9439963bae5c067b15ff6ee56eab",
+      "outputSha256": "acde3abaac12106c1f3098c121519f74c8164db6d2f0eee54424fdff190977d0",
+      "diagnostics": {
+        "applied": true,
+        "reason": "experimental_direct_model_pixels"
+      }
+    },
+    "lighting-05": {
+      "path": "00004.png",
+      "latencyMs": 292.6766999880783,
+      "inputSha256": "b0145a2e7ee4acf86a09cff8f1d2a1d3e8248b8fd0cbdf52fbce31ea583f0476",
+      "outputSha256": "c6dcc1c41851db96867fee3fde7d3ea4714764340a22018c5b4342f64b8b911d",
+      "diagnostics": {
+        "applied": true,
+        "reason": "experimental_direct_model_pixels"
+      }
+    },
+    "lighting-06": {
+      "path": "00005.png",
+      "latencyMs": 291.50449999724515,
+      "inputSha256": "0eb763261b7333e1b7b3df4b7a5d9ffa4fc6a7476113131ea93fdd0cf8f7b74a",
+      "outputSha256": "551330bdb563a1958f63c7a351b67900a10381fc331b25f84d704c42fadd3f53",
+      "diagnostics": {
+        "applied": true,
+        "reason": "experimental_direct_model_pixels"
+      }
+    },
+    "lighting-07": {
+      "path": "00006.png",
+      "latencyMs": 290.39509998983704,
+      "inputSha256": "1db1a56f025e39e83b162632d94f6d6b834d68792ac23f24dcc003a114df16ab",
+      "outputSha256": "2cb774cb1729e3a9d24fd7aba2865c5eac02072871674a75ba6bb8dd96a39464",
+      "diagnostics": {
+        "applied": true,
+        "reason": "experimental_direct_model_pixels"
+      }
+    },
+    "lighting-08": {
+      "path": "00007.png",
+      "latencyMs": 291.08139997697435,
+      "inputSha256": "bc7fd0bd647a6d263ba38ac363057d8d0a7e7dbdcffb45c6b102fcb40b2bea9e",
+      "outputSha256": "da498cefcd68ad7a936407758e290d04c2a41c9572842cdc238ecf34424afc03",
+      "diagnostics": {
+        "applied": true,
+        "reason": "experimental_direct_model_pixels"
+      }
+    },
+    "lighting-09": {
+      "path": "00008.png",
+      "latencyMs": 286.81130000040866,
+      "inputSha256": "c78a2139917847e7aff01a830e35018f33f85e133d37165632084c980d5ad3ac",
+      "outputSha256": "0522846ca3aeb521ad2bf5f0894cb7342530879988c3ca01df6fc739ca5a0398",
+      "diagnostics": {
+        "applied": true,
+        "reason": "experimental_direct_model_pixels"
+      }
+    },
+    "lighting-10": {
+      "path": "00009.png",
+      "latencyMs": 298.3419999945909,
+      "inputSha256": "8ebee72718c5dc7b919fdbb0d75debfcedd24a345bd6fda7066336c3a9b9ec8b",
+      "outputSha256": "05eb03e1094c56c1d97a8b471d1c329eca4a30d4910537f1dace16fed3d669b6",
+      "diagnostics": {
+        "applied": true,
+        "reason": "experimental_direct_model_pixels"
+      }
+    },
+    "lighting-11": {
+      "path": "00010.png",
+      "latencyMs": 307.8201000171248,
+      "inputSha256": "e84b1a2b6a84d602cc735c1414dc5ab899b83f38732123dd325745cc52202734",
+      "outputSha256": "b5b3dc1b9a6b38cd22391dd4adeeda559f87521b7a57f844b06e28e46484f497",
+      "diagnostics": {
+        "applied": true,
+        "reason": "experimental_direct_model_pixels"
+      }
+    },
+    "lighting-12": {
+      "path": "00011.png",
+      "latencyMs": 300.3248999884818,
+      "inputSha256": "ab53e63e27d55a904e78528319b8738d14ab139dec044d727a08679347c68dcb",
+      "outputSha256": "77d8114474562391d0a9901bf6c3f3ccb6fe51d5561b1e4d89dbdcf684cf2ffb",
+      "diagnostics": {
+        "applied": true,
+        "reason": "experimental_direct_model_pixels"
+      }
+    }
+  }
+}

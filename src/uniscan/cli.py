@@ -37,12 +37,34 @@ from uniscan.tools import (
 def main(argv: list[str] | None = None) -> int:
     """Run unified scanner application."""
     parser = argparse.ArgumentParser(prog="uniscan")
+    parser.add_argument("--ui", choices=("qt", "tk"), default="qt",
+                        help="Desktop frontend (default: portable Qt).")
     parser.add_argument(
         "--version",
         action="store_true",
         help="Print package version and exit.",
     )
     subparsers = parser.add_subparsers(dest="command")
+
+    experiment_parser = subparsers.add_parser(
+        "experiment", help="Run isolated model/approach comparisons and create blind review.")
+    from uniscan.tools.experiment_runner import PROFILES
+    experiment_parser.add_argument("--input", type=Path, required=True, help="Paired corpus directory.")
+    experiment_parser.add_argument("--output", type=Path, required=True, help="New empty experiment directory.")
+    experiment_parser.add_argument("--profile", action="append", choices=list(PROFILES), default=[])
+    experiment_parser.add_argument("--candidate", action="append", default=[], metavar="NAME=DIR",
+                                   help="Already generated outputs from an external model.")
+    experiment_parser.add_argument("--review-seed", type=int, default=0)
+
+    corpus_parser = subparsers.add_parser(
+        "experiment-corpus", help="Generate paired synthetic lighting preservation controls.")
+    corpus_parser.add_argument("--output", type=Path, required=True)
+    corpus_parser.add_argument("--seed", type=int, default=20261003)
+    corpus_parser.add_argument("--task", choices=["lighting", "restoration"], default="lighting")
+
+    review_parser = subparsers.add_parser("experiment-review", help="Validate exported blind human ratings.")
+    review_parser.add_argument("--input", type=Path, required=True, help="Exported review JSON.")
+    review_parser.add_argument("--key", type=Path, required=True, help="Bound answer-key JSON.")
 
     doctor_parser = subparsers.add_parser(
         "doctor",
@@ -497,6 +519,32 @@ def main(argv: list[str] | None = None) -> int:
             print(f"uniscan: error: {exc}", file=sys.stderr)
             return 2
         return 0
+    if args.command in {"experiment", "experiment-corpus", "experiment-review"}:
+        try:
+            if args.command == "experiment-corpus":
+                from uniscan.tools.experiment_corpus import generate_experiment_corpus
+                from uniscan.tools.restoration_corpus import generate_restoration_corpus
+                generator = generate_restoration_corpus if args.task == "restoration" else generate_experiment_corpus
+                print(generator(args.output, seed=args.seed))
+            elif args.command == "experiment-review":
+                from uniscan.tools.experiment_review import validate_review
+                review = validate_review(args.input, args.key)
+                print(f"Validated {len(review['votes'])} human ratings; this does not change a model default.")
+            else:
+                import json
+                from uniscan.tools.experiment_runner import run_experiment
+                path = run_experiment(corpus_dir=args.input, output_dir=args.output,
+                    profiles=args.profile, external_candidates=parse_candidate_specs(args.candidate) if args.candidate else {},
+                    review_seed=args.review_seed,
+                    on_progress=lambda current, total, case_id: print(
+                        f"{current}/{total}: {case_id}", flush=True))
+                print(path)
+                payload = json.loads(path.read_text(encoding="utf-8"))
+                return 1 if payload["failures"] or payload["metricWinner"] is None else 0
+        except (OSError, RuntimeError, ValueError) as exc:
+            print(f"uniscan: error: {exc}", file=sys.stderr)
+            return 2
+        return 0
     if args.command == "benchmark-models":
         try:
             report = run_model_tournament(
@@ -514,7 +562,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if report.winner is not None else 1
     from uniscan.ui import run_app
 
-    return run_app()
+    return run_app(frontend="tk") if args.ui == "tk" else run_app()
 
 
 if __name__ == "__main__":

@@ -643,6 +643,8 @@ def dewarp_model_backward_map(
     map_x = np.broadcast_to(np.arange(width, dtype=np.float32), (height, width)).copy()
     map_y = displacement_field
     map_y += np.arange(height, dtype=np.float32)[:, None]
+    if np.any(np.diff(map_y, axis=0) <= 0.0):
+        raise ValueError("Manual dewarp curves fold over: vertical map steps must be positive.")
     return BackwardMap(map_x, map_y)
 
 

@@ -1,6 +1,6 @@
 # UniScan
 
-UniScan is a local, Windows-first document preparation tool. It captures or imports pages, finds
+UniScan is a local document preparation tool with a portable Qt/PySide6 desktop interface. It captures or imports pages, finds
 and rectifies the document, corrects geometry, cleans the image, lets you review the result, and
 exports processed images or a plain raster PDF.
 
@@ -8,10 +8,11 @@ exports processed images or a plain raster PDF.
 camera / images / PDF
         -> page boundary and perspective
         -> orientation
-        -> deskew
         -> local dewarp
+        -> deskew
+        -> lighting correction
         -> cleanup and page layout
-        -> review and Apply
+        -> review and automatic save
         -> PDF / images
 ```
 
@@ -23,6 +24,21 @@ preserve PDF vectors or bookmarks, export Office files, or send documents to a c
 It also cannot reconstruct detail that glare or clipping already destroyed in the source.
 
 ![UniScan document workspace](docs/images/workspace-v1.png)
+
+This screenshot shows the earlier Tk workspace, not the new Qt interface.
+
+The redesigned Qt editor uses the Archive visual system: warm surfaces, forest accents,
+real page thumbnails and direct stage navigation. [Current light render](docs/images/qt_workflow_light_2026-10-06.png)
+and [dark render](docs/images/qt_workflow_dark_2026-10-06.png) show the working
+widgets with illustrative pages; [visual design](DESIGN.md) documents the implementation.
+The examples include pending edits. [Workflow fixes](docs/qt_workflow_2026-10-06.md)
+cover view context, session Undo, batch actions, retake and export issue navigation.
+
+The default interface uses Qt on Windows, Linux and macOS. Document commands, durable
+recipes and background jobs live in `uniscan.application`, independently of the widgets.
+The legacy Tk interface is temporarily retained and can be opened with `uniscan --ui tk`.
+Platform and physical-device verification is tracked in
+[the Qt migration record](docs/qt_migration_2026-10-05.md).
 
 ## Quick start
 
@@ -56,6 +72,9 @@ py -3.11 -m venv .venv
 `python camscan_hybrid_tool.py` remains a compatibility launcher. It calls the package entry
 point and does not contain a separate scanner implementation.
 
+On Linux or macOS, install Python 3.11+, run `python -m pip install -e .`, then
+`python -m uniscan`. A desktop session and OS camera permissions are required for capture.
+
 ### Run the portable Windows build
 
 A portable build contains `uniscan.exe` and does not require development Python:
@@ -70,6 +89,12 @@ Keep the extracted directory together. Build and release details are in
 [the Windows release guide](docs/windows_release.md).
 
 ## What the GUI can do
+
+Model research and controlled comparisons run separately from the desktop session. The
+[experiment workflow](docs/model_experiments_2026-10-03.md) provides paired synthetic controls,
+local/external model runners, image metrics, preservation checks and blind review. The first
+DocDiff GPU pilot is recorded there, including its changes to clean inputs; production defaults
+remain unchanged.
 
 The desktop application keeps one persistent Workspace. Camera capture opens from the top action
 bar, and export settings appear only when requested.
@@ -99,36 +124,58 @@ Processing controls cover document type,
 grayscale/B&W output, contrast, brightness, denoise, thresholding, illumination correction,
 binarization, despeckle, A4/Letter layout, margins, alignment, and lighting analysis.
 
-When exactly one processed page is selected, Processing loads that page's committed stage recipe.
+The horizontal stage bar opens Boundaries, Spread, Orientation, Page waves, Deskew, Lighting,
+Cleanup, Layout or Result for the selected page. Each stage has its own controls and an input/output
+comparison. The page list and stage bar remain accessible while visual editors are open.
+Lighting includes correction strength and a protected area that keeps its input pixels unchanged.
+
+When exactly one page is selected, Processing loads that page's recipe and any pending edits.
 Orientation, deskew, dewarp, lighting, cleanup and layout can then be changed independently: the
 edited stage is overridden while the other accepted automatic or manual settings are preserved.
 Orientation supports conservative auto, off and explicit 90/180/270-degree choices. Deskew supports
 auto estimators, off and an exact manual angle. Four-corner perspective, split and three-curve wave
 geometry continue to use their visual editors.
 
-### Preview, Apply, and export
+### Preview, automatic save, and export
 
 These controls intentionally have different meanings:
 
-1. **Preview** shows what the current controls would do. It does not change exported pixels.
+1. **Stage controls** save a page-specific draft immediately and start a background full-resolution
+   recalculation after a short debounce. The preview compares the selected stage's input and output.
 2. **Fast preview** uses a smaller display proxy for the general processing pane. Geometry editors
    always calculate perspective and wave results from the full-resolution source and resize only
    the finished image for display.
-3. **Apply preview to pages** runs the canonical pipeline on the full-resolution stored page and
-   commits that result. On a single committed page it starts from that page's recipe, so changing
-   one stage does not silently reset the rest. The wave diagnostic is explicitly labelled as a
-   preview until then.
+3. **Save / retry changes** retries a failed draft. **Discard pending changes** returns to the last
+   committed result. Valid corner and wave edits save on Done, stage change or page change;
+   Cancel discards the editor's uncommitted change. A spread line is saved per page, but creating
+   two pages requires the explicit split action.
 4. **Export** reads each page's latest committed pixels. It never silently replays whatever global
-   controls happen to be visible later.
+   controls happen to be visible later. Export is blocked while newer edits are pending or failed.
 
-A newly imported page already has valid stored source/rectified pixels, so it can be exported
-without additional processing. After Apply, UniScan stores the exact recipe, diagnostics, and a
+A newly imported page starts automatic processing by default; turn off **Automatic processing**
+in the Qt page rail to retain imported pixels for manual review. After processing, UniScan stores
+the exact recipe, diagnostics, and a
 SHA-256 pixel fingerprint of the committed current image. If a page changes while a background
-Apply job is running, the stale result is rejected. If a multi-page Apply fails while committing,
-earlier pages in that Apply are rolled back.
+job is running, the stale result is rejected. If a multi-page update fails while committing,
+earlier pages in that update are rolled back.
+
+The Qt workspace preserves zoom and pan for each page, stage and input/output view.
+Refreshing the same source retains the current view; replacing a source invalidates it.
+**Recalculate** keeps manual settings. **Reset this stage to automatic** is a separate,
+confirmed action. **Undo last page edit** / Ctrl+Z restores recipe edits and split positions
+within the current session (up to 50 per page); it does not undo image replacement, deletion
+or a completed split, and the Undo history does not survive restart.
+
+**Batch actions** remains available with several pages selected. Settings copy names its
+source, stage, target count and hidden targets before confirmation. **Review export issues**
+explains blocking work and opens the affected page, including one hidden by the current filter.
+Camera retake shows its target and accepts one frame. Clipboard images always add new pages.
+If publication fails, the camera retains that captured batch for retry or explicit discard;
+closing with such frames requires confirmation. These undelivered frames are held in memory,
+so they do not provide crash recovery.
 
 A4 or Letter layout has physical meaning only together with its Apply DPI. The GUI refuses to
-export such a committed page at a different PDF DPI; set the intended DPI and Apply again.
+export such a committed page at a different PDF DPI; set the intended DPI in Layout and wait for saving.
 
 PDF import is streamed page by page and staged on disk. Full-resolution Apply also runs in a
 cancellable worker and stages results on disk before committing them. Some individual Page tools
@@ -143,7 +190,9 @@ The GUI autosaves unfinished work under `%LOCALAPPDATA%\UniScan` by default. Set
 Only one GUI process may write a given autosave state at a time. A second instance exits with an
 actionable error instead of sharing and corrupting the same session. On restart, UniScan restores
 the disk-backed page order and metadata, repairs disposable previews, and ignores stale processing
-metadata whose fingerprint no longer matches the actual committed image. Recoverable corrupt pages
+metadata whose fingerprint no longer matches the actual committed image. Page-specific recipe drafts
+and spread lines are recovered only when their source identity still matches; recipe drafts resume
+processing after restart. Recoverable corrupt pages
 are skipped with warnings rather than allowing the next autosave to delete their source assets.
 
 The current GUI provides crash recovery, not a general project-file/Open/Save As workflow. Use an

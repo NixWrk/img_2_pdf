@@ -15,6 +15,11 @@ datas = collect_data_files(
 # The UVDoc rectifier reads its graph and external weights from this directory
 # at runtime, so both files must land beside the package in the bundle.
 datas += [
+    ("src/uniscan/ui/assets/check.svg", "uniscan/ui/assets"),
+    ("src/uniscan/ui/assets/up_light.svg", "uniscan/ui/assets"),
+    ("src/uniscan/ui/assets/down_light.svg", "uniscan/ui/assets"),
+    ("src/uniscan/ui/assets/up_dark.svg", "uniscan/ui/assets"),
+    ("src/uniscan/ui/assets/down_dark.svg", "uniscan/ui/assets"),
     ("src/uniscan/models/UVDoc_grid.onnx", "uniscan/models"),
     ("src/uniscan/models/UVDoc_grid.onnx.data", "uniscan/models"),
     ("src/uniscan/models/docshadow_sd7k.onnx", "uniscan/models"),

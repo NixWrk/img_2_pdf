@@ -1,0 +1,616 @@
+{
+  "schemaVersion": 3,
+  "selectionPolicy": "quality-first-license-agnostic",
+  "corpusVersion": "synthetic-blur-pilot-v1",
+  "task": "restoration",
+  "manifestSha256": "6040d9cb9daa4bd95852ad14fb8d38c21d91591de1beb3a8b04f5876dda4c9b7",
+  "manifestIdentitySha256": "f1b48de2537f43af72edd4cba3b86964793df120b9db0f4b75e1e2c8a7184db7",
+  "metricWeights": {
+    "ssim": 0.45,
+    "edgeF1": 0.3,
+    "psnr": 0.25
+  },
+  "benchmarkProfile": null,
+  "metricImplementations": {
+    "manifestIdentity": {
+      "implementation": "canonical-json-without-provenance-paths-v1",
+      "artifactHash": "manifestSha256",
+      "portableHash": "manifestIdentitySha256"
+    },
+    "candidateAlignment": {
+      "implementation": "fit-preserve-aspect-v1",
+      "aspectError": "absolute-log-ratio",
+      "aspectScore": "exp(-absolute-log-ratio)",
+      "padding": "median-candidate-border"
+    },
+    "categoryAggregation": {
+      "implementation": "equal-category-macro-average-v1",
+      "caseWeights": "within-category"
+    }
+  },
+  "ocrRuntime": null,
+  "winner": "docdiff",
+  "ranking": [
+    "docdiff",
+    "identity",
+    "restoration-unsharp"
+  ],
+  "candidates": [
+    {
+      "name": "docdiff",
+      "outputRoot": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\docdiff-repeat",
+      "license": "MIT-code; author published restoration weights",
+      "delivery": "external-experiment",
+      "modelIdentity": "{\"denoiser\": \"a97ef81372b20e733a5b52fdb6ec3a338ec045e372846c01798e77736581d983\", \"init\": \"2a1a68010683e9b692034bafb572ec1c476e47c6bd1753d0a086f95e01790fbc\"}",
+      "eligible": true,
+      "error": null,
+      "qualityScore": 0.8548806144830406,
+      "meanLatencyMs": 2292.7855833355957,
+      "categories": {
+        "blank": 0.9513368780929555,
+        "blur": 0.8306015837729566,
+        "blur-noise": 0.8315324830411136,
+        "clean": 0.8617081360999996,
+        "mild-blur": 0.8525082113257055,
+        "strong-blur": 0.8015963945655132
+      },
+      "geometryMetrics": {},
+      "outputSetSha256": "87c89b20d76854433c2d4b35f9f5a61d6a65a2f71125f71a3e1e0c58cc2d15b9",
+      "officialEvaluation": null,
+      "cases": [
+        {
+          "caseId": "blur-000",
+          "category": "clean",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\docdiff-repeat\\00000.png",
+          "outputSha256": "09b3b2abd6cefb006a2202520d3a1f5898a1935ea4337d38efee72387983ddaf",
+          "resizedToReference": false,
+          "referenceSize": [
+            256,
+            192
+          ],
+          "candidateOriginalSize": [
+            256,
+            192
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.954434871673584,
+          "edgeF1": 0.9960852441968712,
+          "psnrDb": 26.6773741175651,
+          "psnrScore": 0.533547482351302,
+          "qualityScore": 0.8617081360999996,
+          "latencyMs": 2487.96470000525,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "blur-001",
+          "category": "mild-blur",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\docdiff-repeat\\00001.png",
+          "outputSha256": "d45355d98d5e775936805c0c43e45b1bcb0451853e58e235bedcedc6930e0842",
+          "resizedToReference": false,
+          "referenceSize": [
+            256,
+            192
+          ],
+          "candidateOriginalSize": [
+            256,
+            192
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9403939247131348,
+          "edgeF1": 0.9974647601663118,
+          "psnrDb": 26.01830343098028,
+          "psnrScore": 0.5203660686196055,
+          "qualityScore": 0.8525082113257055,
+          "latencyMs": 2253.700500004925,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "blur-002",
+          "category": "blur",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\docdiff-repeat\\00002.png",
+          "outputSha256": "1c0b5fc3239ab0ffbf37b3d20a0ed175c867c4ae5605929e1d1b4abd4fba90ac",
+          "resizedToReference": false,
+          "referenceSize": [
+            256,
+            192
+          ],
+          "candidateOriginalSize": [
+            256,
+            192
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9158050417900085,
+          "edgeF1": 0.9978471264142976,
+          "psnrDb": 23.827035408632685,
+          "psnrScore": 0.4765407081726537,
+          "qualityScore": 0.8306015837729566,
+          "latencyMs": 2251.9832999969367,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "blur-003",
+          "category": "strong-blur",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\docdiff-repeat\\00003.png",
+          "outputSha256": "df785b6f94c7a73c65906e9f199a16451be7c366e32db055086fba1dae64166c",
+          "resizedToReference": false,
+          "referenceSize": [
+            256,
+            192
+          ],
+          "candidateOriginalSize": [
+            256,
+            192
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.8822547793388367,
+          "edgeF1": 0.9911669437910915,
+          "psnrDb": 21.44633214514186,
+          "psnrScore": 0.42892664290283716,
+          "qualityScore": 0.8015963945655132,
+          "latencyMs": 2255.3244000009727,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "blur-004",
+          "category": "blur-noise",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\docdiff-repeat\\00004.png",
+          "outputSha256": "3f5795865396ff9aa3219d98d87cfc0701c65828e06f08ce96f83c5dea3a659e",
+          "resizedToReference": false,
+          "referenceSize": [
+            256,
+            192
+          ],
+          "candidateOriginalSize": [
+            256,
+            192
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9164299964904785,
+          "edgeF1": 0.9961376522077844,
+          "psnrDb": 24.0595377916126,
+          "psnrScore": 0.48119075583225196,
+          "qualityScore": 0.8315324830411136,
+          "latencyMs": 2254.6505000209436,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "blur-005",
+          "category": "blank",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\docdiff-repeat\\00005.png",
+          "outputSha256": "34ac7b3c0371618dd88c7dded39b98214dfbfa55dea636913c90a3f3d2a0d882",
+          "resizedToReference": false,
+          "referenceSize": [
+            256,
+            192
+          ],
+          "candidateOriginalSize": [
+            256,
+            192
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9874981045722961,
+          "edgeF1": 1.0,
+          "psnrDb": 41.39254620708445,
+          "psnrScore": 0.827850924141689,
+          "qualityScore": 0.9513368780929555,
+          "latencyMs": 2253.090099984547,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        }
+      ]
+    },
+    {
+      "name": "identity",
+      "outputRoot": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\blur-run-final\\candidates\\identity",
+      "license": "record-model-terms-separately",
+      "delivery": "experiment-only",
+      "modelIdentity": "no-neural-weights",
+      "eligible": true,
+      "error": null,
+      "qualityScore": 0.8374263398891378,
+      "meanLatencyMs": 0.012199995884050926,
+      "categories": {
+        "blank": 1.0,
+        "blur": 0.7612872536806414,
+        "blur-noise": 0.7538253749256095,
+        "clean": 1.0,
+        "mild-blur": 0.8402637209929991,
+        "strong-blur": 0.6691816897355768
+      },
+      "geometryMetrics": {},
+      "outputSetSha256": "bdc2ebd457318d960fa1e65e780d272078ad5cecee097f923e3202f134c88380",
+      "officialEvaluation": null,
+      "cases": [
+        {
+          "caseId": "blur-000",
+          "category": "clean",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\blur-run-final\\candidates\\identity\\00000.png",
+          "outputSha256": "5c8f1c6125104b286c367f215fe4555569361e55f5ca348b448cda27be9f8a33",
+          "resizedToReference": false,
+          "referenceSize": [
+            256,
+            192
+          ],
+          "candidateOriginalSize": [
+            256,
+            192
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 1.0,
+          "edgeF1": 1.0,
+          "psnrDb": 100.0,
+          "psnrScore": 1.0,
+          "qualityScore": 1.0,
+          "latencyMs": 0.015999976312741637,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "blur-001",
+          "category": "mild-blur",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\blur-run-final\\candidates\\identity\\00001.png",
+          "outputSha256": "b7511497ec1f6627a9b5bfb43bbd99e52152cefcc4bc3723dea14b5e65c682c0",
+          "resizedToReference": false,
+          "referenceSize": [
+            256,
+            192
+          ],
+          "candidateOriginalSize": [
+            256,
+            192
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9365439414978027,
+          "edgeF1": 0.9990833802849888,
+          "psnrDb": 23.818786646698253,
+          "psnrScore": 0.47637573293396507,
+          "qualityScore": 0.8402637209929991,
+          "latencyMs": 0.01200000406242907,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "blur-002",
+          "category": "blur",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\blur-run-final\\candidates\\identity\\00002.png",
+          "outputSha256": "cd15d400e3e4ad904418721c6b20d3f93aef1d9535cc8e04231f7198581b3902",
+          "resizedToReference": false,
+          "referenceSize": [
+            256,
+            192
+          ],
+          "candidateOriginalSize": [
+            256,
+            192
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.8106319308280945,
+          "edgeF1": 0.9941770484687736,
+          "psnrDb": 19.649954053473355,
+          "psnrScore": 0.39299908106946707,
+          "qualityScore": 0.7612872536806414,
+          "latencyMs": 0.011399999493733048,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "blur-003",
+          "category": "strong-blur",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\blur-run-final\\candidates\\identity\\00003.png",
+          "outputSha256": "73ad46e01824a7b77cc334257ee5fcf5f11fc589658b57a944d05eef72bba00b",
+          "resizedToReference": false,
+          "referenceSize": [
+            256,
+            192
+          ],
+          "candidateOriginalSize": [
+            256,
+            192
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.6961978077888489,
+          "edgeF1": 0.8867861863286679,
+          "psnrDb": 17.97136406639887,
+          "psnrScore": 0.3594272813279774,
+          "qualityScore": 0.6691816897355768,
+          "latencyMs": 0.011099997209385037,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "blur-004",
+          "category": "blur-noise",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\blur-run-final\\candidates\\identity\\00004.png",
+          "outputSha256": "d2edead0236097de2dc58b09174e84cc0c1ea448eb0bd162fc771862e3e5588b",
+          "resizedToReference": false,
+          "referenceSize": [
+            256,
+            192
+          ],
+          "candidateOriginalSize": [
+            256,
+            192
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.7942394614219666,
+          "edgeF1": 0.9942829614969955,
+          "psnrDb": 19.626545767325183,
+          "psnrScore": 0.39253091534650364,
+          "qualityScore": 0.7538253749256095,
+          "latencyMs": 0.011399999493733048,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "blur-005",
+          "category": "blank",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\blur-run-final\\candidates\\identity\\00005.png",
+          "outputSha256": "c8ef56b8af99fc9443fe32ee7b98f6d93fdcefa324fd880263403021d2b82c5e",
+          "resizedToReference": false,
+          "referenceSize": [
+            256,
+            192
+          ],
+          "candidateOriginalSize": [
+            256,
+            192
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 1.0,
+          "edgeF1": 1.0,
+          "psnrDb": 100.0,
+          "psnrScore": 1.0,
+          "qualityScore": 1.0,
+          "latencyMs": 0.011299998732283711,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        }
+      ]
+    },
+    {
+      "name": "restoration-unsharp",
+      "outputRoot": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\blur-run-final\\candidates\\restoration-unsharp",
+      "license": "record-model-terms-separately",
+      "delivery": "experiment-only",
+      "modelIdentity": "no-neural-weights",
+      "eligible": true,
+      "error": null,
+      "qualityScore": 0.8331408047641995,
+      "meanLatencyMs": 1.087800003006123,
+      "categories": {
+        "blank": 1.0,
+        "blur": 0.7881136716157255,
+        "blur-noise": 0.7643318411729004,
+        "clean": 0.8562874853895941,
+        "mild-blur": 0.8886777140808441,
+        "strong-blur": 0.7014341163261332
+      },
+      "geometryMetrics": {},
+      "outputSetSha256": "0d9cc588cfc1bdda62f85addb8219b4c192f96b801c73fcf3d8e907a7f977e40",
+      "officialEvaluation": null,
+      "cases": [
+        {
+          "caseId": "blur-000",
+          "category": "clean",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\blur-run-final\\candidates\\restoration-unsharp\\00000.png",
+          "outputSha256": "e967c00421b04b8270bc9c516bde5059b492ec4e96034602327c8c806821f875",
+          "resizedToReference": false,
+          "referenceSize": [
+            256,
+            192
+          ],
+          "candidateOriginalSize": [
+            256,
+            192
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9695184230804443,
+          "edgeF1": 0.9990516470064396,
+          "psnrDb": 24.057740180292456,
+          "psnrScore": 0.4811548036058491,
+          "qualityScore": 0.8562874853895941,
+          "latencyMs": 1.2469000066630542,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "blur-001",
+          "category": "mild-blur",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\blur-run-final\\candidates\\restoration-unsharp\\00001.png",
+          "outputSha256": "d279b2b58d2bd220cc4900b53ca1dd440b32a5791bee1ca0de4737cdf2486bfb",
+          "resizedToReference": false,
+          "referenceSize": [
+            256,
+            192
+          ],
+          "candidateOriginalSize": [
+            256,
+            192
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9803884625434875,
+          "edgeF1": 0.9994868474023925,
+          "psnrDb": 29.531370343111377,
+          "psnrScore": 0.5906274068622275,
+          "qualityScore": 0.8886777140808441,
+          "latencyMs": 1.1055999784730375,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "blur-002",
+          "category": "blur",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\blur-run-final\\candidates\\restoration-unsharp\\00002.png",
+          "outputSha256": "8442d6782244a01b0e17aa2d968d202eaec99cbb79edd091946ac0845da56d58",
+          "resizedToReference": false,
+          "referenceSize": [
+            256,
+            192
+          ],
+          "candidateOriginalSize": [
+            256,
+            192
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.8572268486022949,
+          "edgeF1": 0.9962836683863048,
+          "psnrDb": 20.695297845760283,
+          "psnrScore": 0.41390595691520565,
+          "qualityScore": 0.7881136716157255,
+          "latencyMs": 1.0008999961428344,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "blur-003",
+          "category": "strong-blur",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\blur-run-final\\candidates\\restoration-unsharp\\00003.png",
+          "outputSha256": "0d77952d0dda45254f04fae5db779b6d6ee3972abf127f1c8f9e4ab3dcfd4176",
+          "resizedToReference": false,
+          "referenceSize": [
+            256,
+            192
+          ],
+          "candidateOriginalSize": [
+            256,
+            192
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.7187548279762268,
+          "edgeF1": 0.9559128146235254,
+          "psnrDb": 18.244119869954716,
+          "psnrScore": 0.36488239739909434,
+          "qualityScore": 0.7014341163261332,
+          "latencyMs": 1.0731000220403075,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "blur-004",
+          "category": "blur-noise",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\blur-run-final\\candidates\\restoration-unsharp\\00004.png",
+          "outputSha256": "04c7ed6b8f2116427ae907c9200e8f2a447ce79f1ba2ca4c7300327b320c175f",
+          "resizedToReference": false,
+          "referenceSize": [
+            256,
+            192
+          ],
+          "candidateOriginalSize": [
+            256,
+            192
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.8053884506225586,
+          "edgeF1": 0.9963795822047082,
+          "psnrDb": 20.59863274626732,
+          "psnrScore": 0.4119726549253464,
+          "qualityScore": 0.7643318411729004,
+          "latencyMs": 1.0117999918293208,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "blur-005",
+          "category": "blank",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\blur-run-final\\candidates\\restoration-unsharp\\00005.png",
+          "outputSha256": "c8ef56b8af99fc9443fe32ee7b98f6d93fdcefa324fd880263403021d2b82c5e",
+          "resizedToReference": false,
+          "referenceSize": [
+            256,
+            192
+          ],
+          "candidateOriginalSize": [
+            256,
+            192
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 1.0,
+          "edgeF1": 1.0,
+          "psnrDb": 100.0,
+          "psnrScore": 1.0,
+          "qualityScore": 1.0,
+          "latencyMs": 1.0885000228881836,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        }
+      ]
+    }
+  ]
+}

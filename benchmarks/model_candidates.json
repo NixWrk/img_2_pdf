@@ -1,8 +1,71 @@
 {
   "schemaVersion": 1,
   "reviewedAt": "2026-08-17",
+  "researchRefreshedAt": "2026-10-03",
   "selectionPolicy": "quality-first-license-agnostic",
   "candidates": [
+    {
+      "id": "docdiff",
+      "tasks": ["restoration"],
+      "source": "https://github.com/Royalvice/DocDiff",
+      "sourceRevision": "f422a3af10657eeabeca90f2e862d88c72725845",
+      "status": "tested-synthetic-blur-pilot",
+      "priority": 1,
+      "license": "MIT-code; verify-weight-distribution-terms",
+      "delivery": "external-experiment",
+      "runtime": "pytorch-cuda",
+      "benchmarkDecision": "improves-blur-controls-but-changes-clean-inputs-no-default-promotion",
+      "evidence": "docs/model_experiments_2026-10-03.md",
+      "reviewedAt": "2026-10-03"
+    },
+    {
+      "id": "datprl-ir",
+      "tasks": ["restoration"],
+      "source": "https://github.com/GuangluDong0728/DATPRL-IR",
+      "status": "source-and-weight-links-observed-not-locally-tested",
+      "priority": 2,
+      "license": "verify-code-and-checkpoint-terms-at-acquisition",
+      "delivery": "external",
+      "runtime": "pytorch-basicsr",
+      "evidence": "docs/model_research_2026-10-03.md",
+      "reviewedAt": "2026-10-03"
+    },
+    {
+      "id": "uni-docdiff",
+      "tasks": ["geometry", "lighting", "restoration"],
+      "source": "https://arxiv.org/abs/2508.04055",
+      "status": "paper-confirmed-inference-unverified",
+      "priority": 1,
+      "license": "not-verified",
+      "delivery": "unavailable",
+      "runtime": "unverified",
+      "evidence": "docs/model_research_2026-10-03.md",
+      "reviewedAt": "2026-10-03"
+    },
+    {
+      "id": "enet-gp",
+      "tasks": ["geometry", "lighting", "restoration"],
+      "source": "https://arxiv.org/abs/2609.33758",
+      "status": "preprint-confirmed-inference-unverified",
+      "priority": 1,
+      "license": "not-verified",
+      "delivery": "unavailable",
+      "runtime": "unverified",
+      "evidence": "docs/model_research_2026-10-03.md",
+      "reviewedAt": "2026-10-03"
+    },
+    {
+      "id": "docwavediff",
+      "tasks": ["restoration"],
+      "source": "https://github.com/miccunifi/DocWaveDiff",
+      "status": "source-observed-checkpoint-unverified",
+      "priority": 2,
+      "license": "MIT-code; checkpoint-terms-unverified",
+      "delivery": "external",
+      "runtime": "pytorch",
+      "evidence": "docs/model_research_2026-10-03.md",
+      "reviewedAt": "2026-10-03"
+    },
     {
       "id": "uvdoc-onnx",
       "tasks": ["geometry"],

@@ -44,6 +44,7 @@ from .lighting import (
     SHADOW_METHOD_NONE,
     ShadowDiagnostics,
     remove_document_shadows,
+    normalize_shadow_options,
 )
 from .layout import (
     PAGE_LAYOUT_CHOICES,
@@ -104,6 +105,10 @@ class PageProcessingRequest:
     upstream_backward_map: BackwardMap | None = field(default=None, repr=False)
     upstream_pixels_resampled: bool = False
     cancel_cb: CancelCb | None = field(default=None, repr=False)
+    shadow_strength: float = field(default=1.0, kw_only=True)
+    shadow_protected_region: tuple[float, float, float, float] | None = field(
+        default=None, kw_only=True
+    )
 
 
 @dataclass(slots=True, frozen=True)
@@ -399,6 +404,9 @@ def process_document_page(
     """Run orientation, dewarp, deskew, cleanup, and layout in the canonical order."""
     if image.size == 0:
         raise ValueError("Cannot process an empty page image.")
+    shadow_strength, shadow_protected_region = normalize_shadow_options(
+        request.shadow_strength, request.shadow_protected_region
+    )
     if request.dewarp_already_applied and request.dewarp_method == DEWARP_METHOD_NONE:
         raise ValueError("dewarp_already_applied is incompatible with dewarp_method='none'.")
     durations: dict[str, float] = {}
@@ -665,8 +673,14 @@ def process_document_page(
         options={
             "method": request.shadow_method,
             "model_identity": shadow_model_identity,
+            "strength": shadow_strength,
+            "protected_region": shadow_protected_region,
         },
-        operation=lambda: remove_document_shadows(geometry_output, method=request.shadow_method),
+        operation=lambda: remove_document_shadows(
+            geometry_output, method=request.shadow_method,
+            **({"strength": shadow_strength, "protected_region": shadow_protected_region}
+               if shadow_strength != 1.0 or shadow_protected_region is not None else {}),
+        ),
         encode_diagnostics=asdict,
         decode_diagnostics=_shadow_from_dict,
         cacheable=(request.shadow_method != SHADOW_METHOD_NONE and cache_safe_after_dewarp),

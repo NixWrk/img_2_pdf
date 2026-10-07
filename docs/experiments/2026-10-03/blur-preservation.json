@@ -1,0 +1,186 @@
+{
+  "schemaVersion": 1,
+  "candidates": {
+    "docdiff": [
+      {
+        "id": "blur-000",
+        "outputSha256": "09b3b2abd6cefb006a2202520d3a1f5898a1935ea4337d38efee72387983ddaf",
+        "cleanInputControl": true,
+        "status": "same-canvas-pixel-proxies",
+        "darkPixelRecallProxy": 0.9759348389485376,
+        "newlyClippedFraction": 0.006795247395833333,
+        "meanLabChromaAbsoluteError": 1.647796630859375,
+        "cleanInputMeanAbsoluteChange": 6.74943733215332,
+        "cleanInputChangedPixelFraction": 1.0
+      },
+      {
+        "id": "blur-001",
+        "outputSha256": "d45355d98d5e775936805c0c43e45b1bcb0451853e58e235bedcedc6930e0842",
+        "cleanInputControl": false,
+        "status": "same-canvas-pixel-proxies",
+        "darkPixelRecallProxy": 0.9544613106256942,
+        "newlyClippedFraction": 0.005025227864583333,
+        "meanLabChromaAbsoluteError": 1.6098734140396118
+      },
+      {
+        "id": "blur-002",
+        "outputSha256": "1c0b5fc3239ab0ffbf37b3d20a0ed175c867c4ae5605929e1d1b4abd4fba90ac",
+        "cleanInputControl": false,
+        "status": "same-canvas-pixel-proxies",
+        "darkPixelRecallProxy": 0.8400592373195113,
+        "newlyClippedFraction": 0.004231770833333333,
+        "meanLabChromaAbsoluteError": 1.60760498046875
+      },
+      {
+        "id": "blur-003",
+        "outputSha256": "df785b6f94c7a73c65906e9f199a16451be7c366e32db055086fba1dae64166c",
+        "cleanInputControl": false,
+        "status": "same-canvas-pixel-proxies",
+        "darkPixelRecallProxy": 0.7019622362088116,
+        "newlyClippedFraction": 0.004170735677083333,
+        "meanLabChromaAbsoluteError": 1.6170755624771118
+      },
+      {
+        "id": "blur-004",
+        "outputSha256": "3f5795865396ff9aa3219d98d87cfc0701c65828e06f08ce96f83c5dea3a659e",
+        "cleanInputControl": false,
+        "status": "same-canvas-pixel-proxies",
+        "darkPixelRecallProxy": 0.8574601999259533,
+        "newlyClippedFraction": 0.004231770833333333,
+        "meanLabChromaAbsoluteError": 1.6064249277114868
+      },
+      {
+        "id": "blur-005",
+        "outputSha256": "34ac7b3c0371618dd88c7dded39b98214dfbfa55dea636913c90a3f3d2a0d882",
+        "cleanInputControl": true,
+        "status": "same-canvas-pixel-proxies",
+        "darkPixelRecallProxy": null,
+        "newlyClippedFraction": 0.00010172526041666667,
+        "meanLabChromaAbsoluteError": 0.0990702286362648,
+        "cleanInputMeanAbsoluteChange": 1.6554497480392456,
+        "cleanInputChangedPixelFraction": 0.8567708333333334
+      }
+    ],
+    "identity": [
+      {
+        "id": "blur-000",
+        "outputSha256": "5c8f1c6125104b286c367f215fe4555569361e55f5ca348b448cda27be9f8a33",
+        "cleanInputControl": true,
+        "status": "same-canvas-pixel-proxies",
+        "darkPixelRecallProxy": 1.0,
+        "newlyClippedFraction": 0.0,
+        "meanLabChromaAbsoluteError": 0.0,
+        "cleanInputMeanAbsoluteChange": 0.0,
+        "cleanInputChangedPixelFraction": 0.0
+      },
+      {
+        "id": "blur-001",
+        "outputSha256": "b7511497ec1f6627a9b5bfb43bbd99e52152cefcc4bc3723dea14b5e65c682c0",
+        "cleanInputControl": false,
+        "status": "same-canvas-pixel-proxies",
+        "darkPixelRecallProxy": 0.584598296927064,
+        "newlyClippedFraction": 0.0,
+        "meanLabChromaAbsoluteError": 0.2084553986787796
+      },
+      {
+        "id": "blur-002",
+        "outputSha256": "cd15d400e3e4ad904418721c6b20d3f93aef1d9535cc8e04231f7198581b3902",
+        "cleanInputControl": false,
+        "status": "same-canvas-pixel-proxies",
+        "darkPixelRecallProxy": 0.18178452425027766,
+        "newlyClippedFraction": 0.0,
+        "meanLabChromaAbsoluteError": 0.3483988344669342
+      },
+      {
+        "id": "blur-003",
+        "outputSha256": "73ad46e01824a7b77cc334257ee5fcf5f11fc589658b57a944d05eef72bba00b",
+        "cleanInputControl": false,
+        "status": "same-canvas-pixel-proxies",
+        "darkPixelRecallProxy": 0.00037023324694557573,
+        "newlyClippedFraction": 0.0,
+        "meanLabChromaAbsoluteError": 0.5283406376838684
+      },
+      {
+        "id": "blur-004",
+        "outputSha256": "d2edead0236097de2dc58b09174e84cc0c1ea448eb0bd162fc771862e3e5588b",
+        "cleanInputControl": false,
+        "status": "same-canvas-pixel-proxies",
+        "darkPixelRecallProxy": 0.17845242502776748,
+        "newlyClippedFraction": 0.0,
+        "meanLabChromaAbsoluteError": 1.2810567617416382
+      },
+      {
+        "id": "blur-005",
+        "outputSha256": "c8ef56b8af99fc9443fe32ee7b98f6d93fdcefa324fd880263403021d2b82c5e",
+        "cleanInputControl": true,
+        "status": "same-canvas-pixel-proxies",
+        "darkPixelRecallProxy": null,
+        "newlyClippedFraction": 0.0,
+        "meanLabChromaAbsoluteError": 0.0,
+        "cleanInputMeanAbsoluteChange": 0.0,
+        "cleanInputChangedPixelFraction": 0.0
+      }
+    ],
+    "restoration-unsharp": [
+      {
+        "id": "blur-000",
+        "outputSha256": "e967c00421b04b8270bc9c516bde5059b492ec4e96034602327c8c806821f875",
+        "cleanInputControl": true,
+        "status": "same-canvas-pixel-proxies",
+        "darkPixelRecallProxy": 1.0,
+        "newlyClippedFraction": 0.11177571614583333,
+        "meanLabChromaAbsoluteError": 0.351898193359375,
+        "cleanInputMeanAbsoluteChange": 6.316718101501465,
+        "cleanInputChangedPixelFraction": 0.3404947916666667
+      },
+      {
+        "id": "blur-001",
+        "outputSha256": "d279b2b58d2bd220cc4900b53ca1dd440b32a5791bee1ca0de4737cdf2486bfb",
+        "cleanInputControl": false,
+        "status": "same-canvas-pixel-proxies",
+        "darkPixelRecallProxy": 0.9992595335061089,
+        "newlyClippedFraction": 0.055908203125,
+        "meanLabChromaAbsoluteError": 0.2541300356388092
+      },
+      {
+        "id": "blur-002",
+        "outputSha256": "8442d6782244a01b0e17aa2d968d202eaec99cbb79edd091946ac0845da56d58",
+        "cleanInputControl": false,
+        "status": "same-canvas-pixel-proxies",
+        "darkPixelRecallProxy": 0.29692706405035174,
+        "newlyClippedFraction": 2.0345052083333332e-05,
+        "meanLabChromaAbsoluteError": 0.3129476010799408
+      },
+      {
+        "id": "blur-003",
+        "outputSha256": "0d77952d0dda45254f04fae5db779b6d6ee3972abf127f1c8f9e4ab3dcfd4176",
+        "cleanInputControl": false,
+        "status": "same-canvas-pixel-proxies",
+        "darkPixelRecallProxy": 0.0055534987041836355,
+        "newlyClippedFraction": 0.0,
+        "meanLabChromaAbsoluteError": 0.5337117314338684
+      },
+      {
+        "id": "blur-004",
+        "outputSha256": "04c7ed6b8f2116427ae907c9200e8f2a447ce79f1ba2ca4c7300327b320c175f",
+        "cleanInputControl": false,
+        "status": "same-canvas-pixel-proxies",
+        "darkPixelRecallProxy": 0.2961865975564606,
+        "newlyClippedFraction": 0.00030517578125,
+        "meanLabChromaAbsoluteError": 2.0597126483917236
+      },
+      {
+        "id": "blur-005",
+        "outputSha256": "c8ef56b8af99fc9443fe32ee7b98f6d93fdcefa324fd880263403021d2b82c5e",
+        "cleanInputControl": true,
+        "status": "same-canvas-pixel-proxies",
+        "darkPixelRecallProxy": null,
+        "newlyClippedFraction": 0.0,
+        "meanLabChromaAbsoluteError": 0.0,
+        "cleanInputMeanAbsoluteChange": 0.0,
+        "cleanInputChangedPixelFraction": 0.0
+      }
+    ]
+  },
+  "limitations": "Pixel proxies, not OCR correctness or proof of glyph preservation. Geometry requires registration and independent ground-truth text; human review and measured correction time remain required."
+}

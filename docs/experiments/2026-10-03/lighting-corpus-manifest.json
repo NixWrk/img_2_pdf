@@ -1,0 +1,302 @@
+{
+  "cases": [
+    {
+      "category": "flat-text",
+      "generationTruth": {
+        "content": "text",
+        "illumination": "identity",
+        "inverseMaxAbsoluteError": 0.0,
+        "maxIllumination": 1.0,
+        "minIllumination": 1.0,
+        "noop": true,
+        "recoverability": "identity",
+        "saturationClippedSamples": 0,
+        "zeroIlluminationPixels": 0
+      },
+      "id": "lighting-01",
+      "input": "inputs/lighting-01.png",
+      "inputSha256": "4ae476a67ad7e0c48a784a3a31f38861adb9148b0c95d9be01b729e11466701e",
+      "output": "lighting-01.png",
+      "reference": "references/lighting-01.png",
+      "referenceSha256": "4ae476a67ad7e0c48a784a3a31f38861adb9148b0c95d9be01b729e11466701e",
+      "weight": 1.0
+    },
+    {
+      "category": "shaded-gradient",
+      "generationTruth": {
+        "content": "text",
+        "illumination": "gradient",
+        "inverseMaxAbsoluteError": 1.4090909090909092,
+        "maxIllumination": 1.0,
+        "minIllumination": 0.55,
+        "noop": false,
+        "recoverability": "bounded-quantization",
+        "saturationClippedSamples": 0,
+        "zeroIlluminationPixels": 0
+      },
+      "id": "lighting-02",
+      "input": "inputs/lighting-02.png",
+      "inputSha256": "fad18fd78ec390ce95e202d00dd49569ce5e97c9f92f2742caa14c54e4b29513",
+      "output": "lighting-02.png",
+      "reference": "references/lighting-02.png",
+      "referenceSha256": "260aa7a55153a7cddedb9c2ab3fd7526791115f38a8fd88bea9902b098760a33",
+      "weight": 1.0
+    },
+    {
+      "category": "spine-shadow",
+      "generationTruth": {
+        "content": "text",
+        "illumination": "spine",
+        "inverseMaxAbsoluteError": 1.9285714285714286,
+        "maxIllumination": 1.0,
+        "minIllumination": 0.35,
+        "noop": false,
+        "recoverability": "bounded-quantization",
+        "saturationClippedSamples": 0,
+        "zeroIlluminationPixels": 0
+      },
+      "id": "lighting-03",
+      "input": "inputs/lighting-03.png",
+      "inputSha256": "bbb699c4e8a943e4c5ea4c1647357dbdc1afb304b12d553a1c1d65d038cef410",
+      "output": "lighting-03.png",
+      "reference": "references/lighting-03.png",
+      "referenceSha256": "0cf049909a4921449fff556bea74cbedd2dff337329e9e5da16f2f112d059eaf",
+      "weight": 1.0
+    },
+    {
+      "category": "hard-shadow",
+      "generationTruth": {
+        "content": "text",
+        "illumination": "hard",
+        "inverseMaxAbsoluteError": 1.6111111111111112,
+        "maxIllumination": 1.0,
+        "minIllumination": 0.45,
+        "noop": false,
+        "recoverability": "bounded-quantization",
+        "saturationClippedSamples": 0,
+        "zeroIlluminationPixels": 0
+      },
+      "id": "lighting-04",
+      "input": "inputs/lighting-04.png",
+      "inputSha256": "6404491b22a59d3e9506c67934280309a94b9439963bae5c067b15ff6ee56eab",
+      "output": "lighting-04.png",
+      "reference": "references/lighting-04.png",
+      "referenceSha256": "e6b9e3058a5b6967d6e7d67d8422bdde9847d79ddc1f273d435c46790b4bf22f",
+      "weight": 1.0
+    },
+    {
+      "category": "colored-paper",
+      "generationTruth": {
+        "content": "paper",
+        "illumination": "gradient",
+        "inverseMaxAbsoluteError": 1.4090909090909092,
+        "maxIllumination": 1.0,
+        "minIllumination": 0.55,
+        "noop": false,
+        "recoverability": "bounded-quantization",
+        "saturationClippedSamples": 0,
+        "zeroIlluminationPixels": 0
+      },
+      "id": "lighting-05",
+      "input": "inputs/lighting-05.png",
+      "inputSha256": "b0145a2e7ee4acf86a09cff8f1d2a1d3e8248b8fd0cbdf52fbce31ea583f0476",
+      "output": "lighting-05.png",
+      "reference": "references/lighting-05.png",
+      "referenceSha256": "ba72bbfa96d552060ca0a1b7da303b0e072e1c021ab3fc2ce74b3fde90eea57d",
+      "weight": 1.0
+    },
+    {
+      "category": "colored-small-marks",
+      "generationTruth": {
+        "content": "marks",
+        "illumination": "gradient",
+        "inverseMaxAbsoluteError": 1.4090909090909092,
+        "maxIllumination": 1.0,
+        "minIllumination": 0.55,
+        "noop": false,
+        "recoverability": "bounded-quantization",
+        "saturationClippedSamples": 0,
+        "zeroIlluminationPixels": 0
+      },
+      "id": "lighting-06",
+      "input": "inputs/lighting-06.png",
+      "inputSha256": "0eb763261b7333e1b7b3df4b7a5d9ffa4fc6a7476113131ea93fdd0cf8f7b74a",
+      "output": "lighting-06.png",
+      "reference": "references/lighting-06.png",
+      "referenceSha256": "141e69be6aec1c4a1ee55437f428867e4a1b6d79768f26b6e9ae01438415c396",
+      "weight": 1.0
+    },
+    {
+      "category": "colored-seal",
+      "generationTruth": {
+        "content": "seal",
+        "illumination": "identity",
+        "inverseMaxAbsoluteError": 0.0,
+        "maxIllumination": 1.0,
+        "minIllumination": 1.0,
+        "noop": true,
+        "recoverability": "identity",
+        "saturationClippedSamples": 0,
+        "zeroIlluminationPixels": 0
+      },
+      "id": "lighting-07",
+      "input": "inputs/lighting-07.png",
+      "inputSha256": "1db1a56f025e39e83b162632d94f6d6b834d68792ac23f24dcc003a114df16ab",
+      "output": "lighting-07.png",
+      "reference": "references/lighting-07.png",
+      "referenceSha256": "1db1a56f025e39e83b162632d94f6d6b834d68792ac23f24dcc003a114df16ab",
+      "weight": 1.0
+    },
+    {
+      "category": "photograph-panel-text",
+      "generationTruth": {
+        "content": "photo",
+        "illumination": "spine",
+        "inverseMaxAbsoluteError": 1.9285714285714286,
+        "maxIllumination": 1.0,
+        "minIllumination": 0.35,
+        "noop": false,
+        "recoverability": "bounded-quantization",
+        "saturationClippedSamples": 0,
+        "zeroIlluminationPixels": 0
+      },
+      "id": "lighting-08",
+      "input": "inputs/lighting-08.png",
+      "inputSha256": "bc7fd0bd647a6d263ba38ac363057d8d0a7e7dbdcffb45c6b102fcb40b2bea9e",
+      "output": "lighting-08.png",
+      "reference": "references/lighting-08.png",
+      "referenceSha256": "78bbc1a0b9ad5a505a73838349d1cfb93369865ef4afc980a197f0b1ad955ba7",
+      "weight": 1.0
+    },
+    {
+      "category": "table-fine-lines",
+      "generationTruth": {
+        "content": "table",
+        "illumination": "hard",
+        "inverseMaxAbsoluteError": 1.6111111111111112,
+        "maxIllumination": 1.0,
+        "minIllumination": 0.45,
+        "noop": false,
+        "recoverability": "bounded-quantization",
+        "saturationClippedSamples": 0,
+        "zeroIlluminationPixels": 0
+      },
+      "id": "lighting-09",
+      "input": "inputs/lighting-09.png",
+      "inputSha256": "c78a2139917847e7aff01a830e35018f33f85e133d37165632084c980d5ad3ac",
+      "output": "lighting-09.png",
+      "reference": "references/lighting-09.png",
+      "referenceSha256": "6cc57967405dae2cbdd3c7b42f9f7253a6a0b2d82fe71aedcc37c8215802db91",
+      "weight": 1.0
+    },
+    {
+      "category": "sparse-control",
+      "generationTruth": {
+        "content": "sparse",
+        "illumination": "gradient",
+        "inverseMaxAbsoluteError": 1.4090909090909092,
+        "maxIllumination": 1.0,
+        "minIllumination": 0.55,
+        "noop": false,
+        "recoverability": "bounded-quantization",
+        "saturationClippedSamples": 0,
+        "zeroIlluminationPixels": 0
+      },
+      "id": "lighting-10",
+      "input": "inputs/lighting-10.png",
+      "inputSha256": "8ebee72718c5dc7b919fdbb0d75debfcedd24a345bd6fda7066336c3a9b9ec8b",
+      "output": "lighting-10.png",
+      "reference": "references/lighting-10.png",
+      "referenceSha256": "fe4e1e60e468ef1affccf7d74a386cf9599c49b5e5f25cfd4ebb9a00c85d6427",
+      "weight": 1.0
+    },
+    {
+      "category": "blank-control",
+      "generationTruth": {
+        "content": "blank",
+        "illumination": "identity",
+        "inverseMaxAbsoluteError": 0.0,
+        "maxIllumination": 1.0,
+        "minIllumination": 1.0,
+        "noop": true,
+        "recoverability": "identity",
+        "saturationClippedSamples": 0,
+        "zeroIlluminationPixels": 0
+      },
+      "id": "lighting-11",
+      "input": "inputs/lighting-11.png",
+      "inputSha256": "e84b1a2b6a84d602cc735c1414dc5ab899b83f38732123dd325745cc52202734",
+      "output": "lighting-11.png",
+      "reference": "references/lighting-11.png",
+      "referenceSha256": "e84b1a2b6a84d602cc735c1414dc5ab899b83f38732123dd325745cc52202734",
+      "weight": 1.0
+    },
+    {
+      "category": "unrecoverable-blackout",
+      "generationTruth": {
+        "content": "text",
+        "illumination": "blackout",
+        "inverseMaxAbsoluteError": null,
+        "maxIllumination": 1.0,
+        "minIllumination": 0.0,
+        "noop": false,
+        "recoverability": "information-lost",
+        "saturationClippedSamples": 0,
+        "zeroIlluminationPixels": 47880
+      },
+      "id": "lighting-12",
+      "input": "inputs/lighting-12.png",
+      "inputSha256": "ab53e63e27d55a904e78528319b8738d14ab139dec044d727a08679347c68dcb",
+      "output": "lighting-12.png",
+      "reference": "references/lighting-12.png",
+      "referenceSha256": "43eb38879e2702e9aff546632fe1fb3f73cd782b1cc17e01d79b1f8f402df818",
+      "weight": 1.0
+    }
+  ],
+  "corpusVersion": "synthetic-lighting-v1",
+  "metricWeights": {
+    "edgeF1": 0.3,
+    "psnr": 0.25,
+    "ssim": 0.45
+  },
+  "provenance": {
+    "distortion": "uint8(rint(reference * scalar illumination)); BGR channels",
+    "generator": "uniscan.tools.experiment_corpus",
+    "generatorVersion": "1",
+    "imageSize": [
+      480,
+      360
+    ],
+    "limitations": [
+      "Small synthetic experiment, not a real-world benchmark or model-quality claim.",
+      "Positive illumination is invertible only before 8-bit quantization; inverse bounds assume the known field, not that a model can infer it from an input.",
+      "No camera response, geometry, blur, sensor noise, JPEG artifacts or real photos.",
+      "PNG bytes and drawing may vary across NumPy/OpenCV versions.",
+      "Blackout is a separate information-loss diagnostic; do not claim recoverability from its reference or use it as evidence of reversible lighting correction."
+    ],
+    "numpyVersion": "2.4.6",
+    "opencvVersion": "4.13.0",
+    "randomGenerator": "PCG64",
+    "seed": 20261003,
+    "type": "synthetic"
+  },
+  "runnerPolicy": {
+    "allowedImageField": "input",
+    "candidateOutputRoot": "separate-directory",
+    "evaluationOnly": [
+      "reference",
+      "referenceSha256",
+      "generationTruth"
+    ],
+    "referenceLeak": false,
+    "requirement": "Runner must never read references or generation truth. This manifest documents the contract; filesystem isolation must be enforced by runner."
+  },
+  "schemaVersion": 1,
+  "task": "lighting",
+  "unrecoverableCases": [
+    {
+      "id": "lighting-12",
+      "reason": "Zero illumination erases text and paper values in the shadow."
+    }
+  ]
+}

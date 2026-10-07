@@ -1,0 +1,2239 @@
+{
+  "schemaVersion": 3,
+  "selectionPolicy": "quality-first-license-agnostic",
+  "corpusVersion": "synthetic-lighting-v1",
+  "task": "lighting",
+  "manifestSha256": "b0f13e0f051203fc56546007bbc9473aac73680f20c8c0d9556827b9521537a4",
+  "manifestIdentitySha256": "7ad0ef2756763c83f6baed72c8103ce1af45bfc5b34e0b23443575fef4e3ffca",
+  "metricWeights": {
+    "ssim": 0.45,
+    "edgeF1": 0.3,
+    "psnr": 0.25
+  },
+  "benchmarkProfile": null,
+  "metricImplementations": {
+    "manifestIdentity": {
+      "implementation": "canonical-json-without-provenance-paths-v1",
+      "artifactHash": "manifestSha256",
+      "portableHash": "manifestIdentitySha256"
+    },
+    "candidateAlignment": {
+      "implementation": "fit-preserve-aspect-v1",
+      "aspectError": "absolute-log-ratio",
+      "aspectScore": "exp(-absolute-log-ratio)",
+      "padding": "median-candidate-border"
+    },
+    "categoryAggregation": {
+      "implementation": "equal-category-macro-average-v1",
+      "caseWeights": "within-category"
+    }
+  },
+  "ocrRuntime": null,
+  "winner": "lighting-docshadow",
+  "ranking": [
+    "lighting-docshadow",
+    "lighting-docshadow-half",
+    "lighting-classical",
+    "identity",
+    "lighting-auto",
+    "lighting-direct-rgb"
+  ],
+  "candidates": [
+    {
+      "name": "identity",
+      "outputRoot": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\identity",
+      "license": "record-model-terms-separately",
+      "delivery": "experiment-only",
+      "modelIdentity": "no-neural-weights",
+      "eligible": true,
+      "error": null,
+      "qualityScore": 0.8207768244580551,
+      "meanLatencyMs": 0.2705583319766447,
+      "categories": {
+        "blank-control": 1.0,
+        "colored-paper": 0.7938005671707846,
+        "colored-seal": 1.0,
+        "colored-small-marks": 0.7907406235993139,
+        "flat-text": 1.0,
+        "hard-shadow": 0.7516395181016072,
+        "photograph-panel-text": 0.7796349721898974,
+        "shaded-gradient": 0.7907984278176822,
+        "sparse-control": 0.7944779759713239,
+        "spine-shadow": 0.7736667852570372,
+        "table-fine-lines": 0.7536576102702541,
+        "unrecoverable-blackout": 0.620905413118761
+      },
+      "geometryMetrics": {},
+      "outputSetSha256": "d5c0ee4bb8aca781271810ddb471913bdc08771a10bcc44cd7f28aaa41989891",
+      "officialEvaluation": null,
+      "cases": [
+        {
+          "caseId": "lighting-01",
+          "category": "flat-text",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\identity\\00000.png",
+          "outputSha256": "c715dd4bdb8f6c9c0593f94b9485191b2b7b7ee15c1c3b6a6d75dbf48e390948",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 1.0,
+          "edgeF1": 1.0,
+          "psnrDb": 100.0,
+          "psnrScore": 1.0,
+          "qualityScore": 1.0,
+          "latencyMs": 0.3102000046055764,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-02",
+          "category": "shaded-gradient",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\identity\\00001.png",
+          "outputSha256": "500fb773411dce2bd89dbbfc86e626540561b7d157bea11680019a8da7cf8a45",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9458087086677551,
+          "edgeF1": 1.0,
+          "psnrDb": 13.036901783438479,
+          "psnrScore": 0.2607380356687696,
+          "qualityScore": 0.7907984278176822,
+          "latencyMs": 0.2844999835360795,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-03",
+          "category": "spine-shadow",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\identity\\00002.png",
+          "outputSha256": "e1f8d1f3804ddb7f54d3111a704140f3ff9272a5edbc2ff0fe8fc4ba1e8b25b3",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9107723236083984,
+          "edgeF1": 0.9998825877656451,
+          "psnrDb": 12.770892660712878,
+          "psnrScore": 0.2554178532142576,
+          "qualityScore": 0.7736667852570372,
+          "latencyMs": 0.3467000206001103,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-04",
+          "category": "hard-shadow",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\identity\\00003.png",
+          "outputSha256": "86b7f105cbe4ebc42a177cc7bbc785fd1b79ed9ee5353d5b1406c88a6eb54178",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9010735154151917,
+          "edgeF1": 0.9643767781589847,
+          "psnrDb": 11.36868054341512,
+          "psnrScore": 0.2273736108683024,
+          "qualityScore": 0.7516395181016072,
+          "latencyMs": 0.2768999838735908,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-05",
+          "category": "colored-paper",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\identity\\00004.png",
+          "outputSha256": "0b4d2de78f80bb1741160b79abd25e41156ccc36ac9b51c2eefb3f5da51a5e85",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9462031722068787,
+          "edgeF1": 1.0,
+          "psnrDb": 13.601827935537829,
+          "psnrScore": 0.27203655871075655,
+          "qualityScore": 0.7938005671707846,
+          "latencyMs": 0.3423000162001699,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-06",
+          "category": "colored-small-marks",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\identity\\00005.png",
+          "outputSha256": "4cbb3f677c226bc142b5f15c8c38ae429f6a857413c24c51d131b9bd1172955a",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9456181526184082,
+          "edgeF1": 1.0,
+          "psnrDb": 13.042490984206028,
+          "psnrScore": 0.2608498196841206,
+          "qualityScore": 0.7907406235993139,
+          "latencyMs": 0.3769000177271664,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-07",
+          "category": "colored-seal",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\identity\\00006.png",
+          "outputSha256": "975ae0649c6b1201a51a4babedf4c5fce65a8e52fa8dd414914b5043d9037c0a",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 1.0,
+          "edgeF1": 1.0,
+          "psnrDb": 100.0,
+          "psnrScore": 1.0,
+          "qualityScore": 1.0,
+          "latencyMs": 0.09640000644139946,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-08",
+          "category": "photograph-panel-text",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\identity\\00007.png",
+          "outputSha256": "6ba47f51b562a7b9bca3de1f7956cc9603372d4b59dac8d061b1e150b2a1fa53",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9163335561752319,
+          "edgeF1": 0.9826103573476017,
+          "psnrDb": 14.5003529413525,
+          "psnrScore": 0.29000705882704997,
+          "qualityScore": 0.7796349721898974,
+          "latencyMs": 0.31709999893791974,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-09",
+          "category": "table-fine-lines",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\identity\\00008.png",
+          "outputSha256": "180387976438f6a810c5893eca5351378618d5b0064f08aec4b7e0eee3b0c97a",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.8940664529800415,
+          "edgeF1": 0.9801400335843692,
+          "psnrDb": 11.457139270784964,
+          "psnrScore": 0.22914278541569927,
+          "qualityScore": 0.7536576102702541,
+          "latencyMs": 0.13010000111535192,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-10",
+          "category": "sparse-control",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\identity\\00009.png",
+          "outputSha256": "8a3f1768552c545e808ad4257e0c6f089fac0e879a062f0f8dd64fcda097e1d6",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9572451710700989,
+          "edgeF1": 1.0,
+          "psnrDb": 12.743529797955874,
+          "psnrScore": 0.2548705959591175,
+          "qualityScore": 0.7944779759713239,
+          "latencyMs": 0.2681999758351594,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-11",
+          "category": "blank-control",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\identity\\00010.png",
+          "outputSha256": "652121084832cc38c50029a9b7083780dd1b87389cb431b8da2ebafc115f6308",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 1.0,
+          "edgeF1": 1.0,
+          "psnrDb": 100.0,
+          "psnrScore": 1.0,
+          "qualityScore": 1.0,
+          "latencyMs": 0.16289998893626034,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-12",
+          "category": "unrecoverable-blackout",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\identity\\00011.png",
+          "outputSha256": "09d32c9db0750ff24957afab44b37f8d4f541044a02762e37d1db65b1a9a5167",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.7063401341438293,
+          "edgeF1": 0.9072664308256945,
+          "psnrDb": 6.174484701265882,
+          "psnrScore": 0.12348969402531765,
+          "qualityScore": 0.620905413118761,
+          "latencyMs": 0.3344999859109521,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        }
+      ]
+    },
+    {
+      "name": "lighting-classical",
+      "outputRoot": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-classical",
+      "license": "record-model-terms-separately",
+      "delivery": "experiment-only",
+      "modelIdentity": "no-neural-weights",
+      "eligible": true,
+      "error": null,
+      "qualityScore": 0.8247993570870579,
+      "meanLatencyMs": 200.6323666597988,
+      "categories": {
+        "blank-control": 0.9304480189105993,
+        "colored-paper": 0.8544979148123067,
+        "colored-seal": 0.8879162475718743,
+        "colored-small-marks": 0.8840443520197359,
+        "flat-text": 0.8902562013464039,
+        "hard-shadow": 0.7977731544817498,
+        "photograph-panel-text": 0.588918677134139,
+        "shaded-gradient": 0.8846890687837328,
+        "sparse-control": 0.9271268896358771,
+        "spine-shadow": 0.8261654367732835,
+        "table-fine-lines": 0.8072536243928048,
+        "unrecoverable-blackout": 0.6185026991821866
+      },
+      "geometryMetrics": {},
+      "outputSetSha256": "4260ea5778962af7061d523d3afa0e59765e6284190e2371e2a478311744dc93",
+      "officialEvaluation": null,
+      "cases": [
+        {
+          "caseId": "lighting-01",
+          "category": "flat-text",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-classical\\00000.png",
+          "outputSha256": "3a3b23d5abf6de07ba57befc0e41834bc337d9245d4f9384221987923cc68fc0",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9935284852981567,
+          "edgeF1": 1.0,
+          "psnrDb": 28.633676592446683,
+          "psnrScore": 0.5726735318489337,
+          "qualityScore": 0.8902562013464039,
+          "latencyMs": 549.3128999951296,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-02",
+          "category": "shaded-gradient",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-classical\\00001.png",
+          "outputSha256": "53f9b0cb8e8ca6c284b4e6dd5d732fc6b79851e28c805d08adfbe0571cc16517",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.979524552822113,
+          "edgeF1": 1.0,
+          "psnrDb": 28.78060400275637,
+          "psnrScore": 0.5756120800551274,
+          "qualityScore": 0.8846890687837328,
+          "latencyMs": 159.3416999967303,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-03",
+          "category": "spine-shadow",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-classical\\00002.png",
+          "outputSha256": "7341a4d3450232efb41969dc1afd15d1a91067aac886bc9c2f8a6b616ca407a6",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9574373364448547,
+          "edgeF1": 0.9998825877656451,
+          "psnrDb": 19.070771808681044,
+          "psnrScore": 0.3814154361736209,
+          "qualityScore": 0.8261654367732835,
+          "latencyMs": 172.6077999919653,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-04",
+          "category": "hard-shadow",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-classical\\00003.png",
+          "outputSha256": "00e4e52889ec76d139a7a88b83e815d9c79c71bd37556075f338beac00e78d01",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9315248727798462,
+          "edgeF1": 0.9637702162193496,
+          "psnrDb": 17.891179373002846,
+          "psnrScore": 0.35782358746005694,
+          "qualityScore": 0.7977731544817498,
+          "latencyMs": 144.50979998218827,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-05",
+          "category": "colored-paper",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-classical\\00004.png",
+          "outputSha256": "bff2f1b5cf332d1fa1ccc8f73bd3c13b68a2692084a2d3eb9165af5b07990930",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9787975549697876,
+          "edgeF1": 1.0,
+          "psnrDb": 22.807803015180458,
+          "psnrScore": 0.45615606030360917,
+          "qualityScore": 0.8544979148123067,
+          "latencyMs": 160.07969999918714,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-06",
+          "category": "colored-small-marks",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-classical\\00005.png",
+          "outputSha256": "73f442dfd5fa59603a786da3a7d8e45f2788e991d85ace4ff45a23ecf69947e5",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.979647696018219,
+          "edgeF1": 1.0,
+          "psnrDb": 28.640577762307466,
+          "psnrScore": 0.5728115552461494,
+          "qualityScore": 0.8840443520197359,
+          "latencyMs": 166.81900000548922,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-07",
+          "category": "colored-seal",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-classical\\00006.png",
+          "outputSha256": "06e09f8a090a6ea25dc42ecd09dadc4216609faf0e6f5618cd4e7db9566c37ae",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9924155473709106,
+          "edgeF1": 1.0,
+          "psnrDb": 28.265850250992894,
+          "psnrScore": 0.5653170050198579,
+          "qualityScore": 0.8879162475718743,
+          "latencyMs": 185.16739999176934,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-08",
+          "category": "photograph-panel-text",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-classical\\00007.png",
+          "outputSha256": "7ff0193c58e357c42334c0be351519f97eef045e66fdca850fc4e0419188ab87",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.8528489470481873,
+          "edgeF1": 0.44538038344533304,
+          "psnrDb": 14.304507185770966,
+          "psnrScore": 0.2860901437154193,
+          "qualityScore": 0.588918677134139,
+          "latencyMs": 190.62559999292716,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-09",
+          "category": "table-fine-lines",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-classical\\00008.png",
+          "outputSha256": "c6e9b5418b3a40220d37199cf088fc9e3e0853a22ed07321b569dd5238f5bdba",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9372971057891846,
+          "edgeF1": 0.9799454268008005,
+          "psnrDb": 18.29725974948632,
+          "psnrScore": 0.3659451949897264,
+          "qualityScore": 0.8072536243928048,
+          "latencyMs": 156.77689999574795,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-10",
+          "category": "sparse-control",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-classical\\00009.png",
+          "outputSha256": "01359eca4b7ff91e6447deaebba1be8defc4e3c437ca582cc5fba6c509d6f422",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9774441123008728,
+          "edgeF1": 1.0,
+          "psnrDb": 37.45540782009685,
+          "psnrScore": 0.7491081564019371,
+          "qualityScore": 0.9271268896358771,
+          "latencyMs": 157.14919997844845,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-11",
+          "category": "blank-control",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-classical\\00010.png",
+          "outputSha256": "3f19f443d7fb31bfdf5a6e6c079fd05839c09cf52e170817e67bc9f3a5a42368",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 1.0,
+          "edgeF1": 1.0,
+          "psnrDb": 36.08960378211985,
+          "psnrScore": 0.721792075642397,
+          "qualityScore": 0.9304480189105993,
+          "latencyMs": 192.1219999785535,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-12",
+          "category": "unrecoverable-blackout",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-classical\\00011.png",
+          "outputSha256": "9f182098048acb15becb820f4e3a3d03b3c3b42a0f5d6c18bdd9ff4ee9b6c9a6",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.7011880874633789,
+          "edgeF1": 0.9059588013396562,
+          "psnrDb": 6.236083884353843,
+          "psnrScore": 0.12472167768707687,
+          "qualityScore": 0.6185026991821866,
+          "latencyMs": 173.07640000944957,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        }
+      ]
+    },
+    {
+      "name": "lighting-docshadow",
+      "outputRoot": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow",
+      "license": "record-model-terms-separately",
+      "delivery": "experiment-only",
+      "modelIdentity": "{\"docshadow\": \"docshadow:sha256:8c09b9320a0fb3c53806cdf9cb8410b3706c77caed81f4ec1cb0bf2cbd14b049:120041674\"}",
+      "eligible": true,
+      "error": null,
+      "qualityScore": 0.8397193089612339,
+      "meanLatencyMs": 689.6508333326589,
+      "categories": {
+        "blank-control": 0.9380731736469325,
+        "colored-paper": 0.8323171742260272,
+        "colored-seal": 0.930082720899257,
+        "colored-small-marks": 0.8330018304830746,
+        "flat-text": 0.959604749892121,
+        "hard-shadow": 0.7421453661757852,
+        "photograph-panel-text": 0.8900670166951026,
+        "shaded-gradient": 0.8321408004366687,
+        "sparse-control": 0.8374098838318809,
+        "spine-shadow": 0.9161244488706932,
+        "table-fine-lines": 0.7470116686912996,
+        "unrecoverable-blackout": 0.618652873685963
+      },
+      "geometryMetrics": {},
+      "outputSetSha256": "60b6d2b41f70b118cee4a779b9c02c804acc69c1c708af71946649e7a58285de",
+      "officialEvaluation": null,
+      "cases": [
+        {
+          "caseId": "lighting-01",
+          "category": "flat-text",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow\\00000.png",
+          "outputSha256": "2de061db744314e035daedc13d27e6a047ec46476908384fd18fd9e7345fe211",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9990192651748657,
+          "edgeF1": 1.0,
+          "psnrDb": 42.009216112686275,
+          "psnrScore": 0.8401843222537255,
+          "qualityScore": 0.959604749892121,
+          "latencyMs": 4274.7928999888245,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-02",
+          "category": "shaded-gradient",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow\\00001.png",
+          "outputSha256": "3ff2a820e1d9d16d355d7ff73b370b2868088f79529a0f92f48fa545e2e93eb9",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9838461875915527,
+          "edgeF1": 1.0,
+          "psnrDb": 17.882003204093984,
+          "psnrScore": 0.35764006408187965,
+          "qualityScore": 0.8321408004366687,
+          "latencyMs": 375.33280000207014,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-03",
+          "category": "spine-shadow",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow\\00002.png",
+          "outputSha256": "1e9f78595c1acb222d3cf71653540dd1b5c9cc5000d7ec7bf59c618ab483a67a",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9948961734771729,
+          "edgeF1": 1.0,
+          "psnrDb": 33.684234161193096,
+          "psnrScore": 0.6736846832238619,
+          "qualityScore": 0.9161244488706932,
+          "latencyMs": 374.11010000505485,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-04",
+          "category": "hard-shadow",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow\\00003.png",
+          "outputSha256": "af8e082a719cb73d795f85b4a490ff978e91fde9912a649956734779c10c6176",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.8850832581520081,
+          "edgeF1": 0.9642936813167776,
+          "psnrDb": 10.913959122469636,
+          "psnrScore": 0.21827918244939273,
+          "qualityScore": 0.7421453661757852,
+          "latencyMs": 368.0626999994274,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-05",
+          "category": "colored-paper",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow\\00004.png",
+          "outputSha256": "778298f1c6173fb0633c9c18b5ade1ec0c898049ec7ea23ed1aeaf92f20489f2",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9828025698661804,
+          "edgeF1": 1.0,
+          "psnrDb": 18.011203557249218,
+          "psnrScore": 0.36022407114498434,
+          "qualityScore": 0.8323171742260272,
+          "latencyMs": 372.3214000056032,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-06",
+          "category": "colored-small-marks",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow\\00005.png",
+          "outputSha256": "9bae733ce0f9ed36d8398b4e08c0f4ad3d7684399ead398336a2114c1321e607",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9841082692146301,
+          "edgeF1": 1.0,
+          "psnrDb": 18.03062186729823,
+          "psnrScore": 0.3606124373459646,
+          "qualityScore": 0.8330018304830746,
+          "latencyMs": 361.2739999953192,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-07",
+          "category": "colored-seal",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow\\00006.png",
+          "outputSha256": "afa115b89263cd1c9688ed95d91e361e55983cb9fcbbf451b19c9e79ceba92ad",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9962279200553894,
+          "edgeF1": 1.0,
+          "psnrDb": 36.35603137486636,
+          "psnrScore": 0.7271206274973272,
+          "qualityScore": 0.930082720899257,
+          "latencyMs": 362.9126999876462,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-08",
+          "category": "photograph-panel-text",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow\\00007.png",
+          "outputSha256": "3580a7f29363ff34c27b0897843ee97b386cb64256c8b88cd3f6e4c24ac7ff23",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9883824586868286,
+          "edgeF1": 0.9928119980173429,
+          "psnrDb": 29.490262176165377,
+          "psnrScore": 0.5898052435233075,
+          "qualityScore": 0.8900670166951026,
+          "latencyMs": 367.15500001446344,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-09",
+          "category": "table-fine-lines",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow\\00008.png",
+          "outputSha256": "1faaac14e642f630c83052807569cb19dff408d41514f86f53c2ed1d90d76e3f",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.8818305134773254,
+          "edgeF1": 0.9801305678497847,
+          "psnrDb": 11.229753454313553,
+          "psnrScore": 0.22459506908627105,
+          "qualityScore": 0.7470116686912996,
+          "latencyMs": 352.37059998326004,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-10",
+          "category": "sparse-control",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow\\00009.png",
+          "outputSha256": "0ef786388a385d105d922dadbab45ff80cf94d88e54b680db2462cadcf0e54e8",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9880484342575073,
+          "edgeF1": 1.0,
+          "psnrDb": 18.55761768320053,
+          "psnrScore": 0.3711523536640106,
+          "qualityScore": 0.8374098838318809,
+          "latencyMs": 357.4220000009518,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-11",
+          "category": "blank-control",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow\\00010.png",
+          "outputSha256": "6d8d27fd153b200fa609ff9db68d83b13a806c0ef1f6db013ec1d9cb9a643d7b",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9996522068977356,
+          "edgeF1": 1.0,
+          "psnrDb": 37.64593610859031,
+          "psnrScore": 0.7529187221718062,
+          "qualityScore": 0.9380731736469325,
+          "latencyMs": 361.71460000332445,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-12",
+          "category": "unrecoverable-blackout",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow\\00011.png",
+          "outputSha256": "866a71b3eae7f219b77028278fee7be8b0f573d5022839cb9121e93fb1a0181e",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.7014883756637573,
+          "edgeF1": 0.9071746271761163,
+          "psnrDb": 6.166143296887466,
+          "psnrScore": 0.12332286593774931,
+          "qualityScore": 0.618652873685963,
+          "latencyMs": 348.3412000059616,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        }
+      ]
+    },
+    {
+      "name": "lighting-docshadow-half",
+      "outputRoot": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow-half",
+      "license": "record-model-terms-separately",
+      "delivery": "experiment-only",
+      "modelIdentity": "{\"docshadow\": \"docshadow:sha256:8c09b9320a0fb3c53806cdf9cb8410b3706c77caed81f4ec1cb0bf2cbd14b049:120041674\"}",
+      "eligible": true,
+      "error": null,
+      "qualityScore": 0.8299865320943517,
+      "meanLatencyMs": 362.85276666846283,
+      "categories": {
+        "blank-control": 0.9619977408550608,
+        "colored-paper": 0.8151815983437027,
+        "colored-seal": 0.9602621817682906,
+        "colored-small-marks": 0.8134531985328143,
+        "flat-text": 0.9873186657170951,
+        "hard-shadow": 0.7474289382879703,
+        "photograph-panel-text": 0.8422237353722419,
+        "shaded-gradient": 0.8130730323990832,
+        "sparse-control": 0.8159274111551301,
+        "spine-shadow": 0.8319140382358802,
+        "table-fine-lines": 0.7509840143330826,
+        "unrecoverable-blackout": 0.620073830131869
+      },
+      "geometryMetrics": {},
+      "outputSetSha256": "fafbe2a2b8acabd5ea32ea170219d9db1d23faa4bd20caaaf550b9e9ce68036b",
+      "officialEvaluation": null,
+      "cases": [
+        {
+          "caseId": "lighting-01",
+          "category": "flat-text",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow-half\\00000.png",
+          "outputSha256": "865e637b3bca37f9a9064559dc4e071d7ce9a941b225430b431705b5972d556d",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9994593858718872,
+          "edgeF1": 1.0,
+          "psnrDb": 47.512388414949186,
+          "psnrScore": 0.9502477682989837,
+          "qualityScore": 0.9873186657170951,
+          "latencyMs": 348.3956000127364,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-02",
+          "category": "shaded-gradient",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow-half\\00001.png",
+          "outputSha256": "f164e05b9e1c340647af357ad08f6ff1a7d7e65c142ecbf55840b0a79fc7fef6",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9698413014411926,
+          "edgeF1": 1.0,
+          "psnrDb": 15.328889350109316,
+          "psnrScore": 0.3065777870021863,
+          "qualityScore": 0.8130730323990832,
+          "latencyMs": 352.50969999469817,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-03",
+          "category": "spine-shadow",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow-half\\00002.png",
+          "outputSha256": "5c0b61c37225874b10c2dc091bc0a4b835be4f460fa776fd20e76889da99c794",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9761993885040283,
+          "edgeF1": 1.0,
+          "psnrDb": 18.524862681813474,
+          "psnrScore": 0.37049725363626945,
+          "qualityScore": 0.8319140382358802,
+          "latencyMs": 354.8325000156183,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-04",
+          "category": "hard-shadow",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow-half\\00003.png",
+          "outputSha256": "8cc302ff5e95e40fa78049e033a27565e4486f3463c1c870b2b31d872376d49f",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.8942449688911438,
+          "edgeF1": 0.9642734330289667,
+          "psnrDb": 11.147334475653135,
+          "psnrScore": 0.2229466895130627,
+          "qualityScore": 0.7474289382879703,
+          "latencyMs": 366.7416999815032,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-05",
+          "category": "colored-paper",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow-half\\00004.png",
+          "outputSha256": "ec5ded783219bb5b73806d63b910ed27c7e5ddc72707c9eefaa72e233e0e7818",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9698493480682373,
+          "edgeF1": 1.0,
+          "psnrDb": 15.749878342599189,
+          "psnrScore": 0.31499756685198377,
+          "qualityScore": 0.8151815983437027,
+          "latencyMs": 355.5754000262823,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-06",
+          "category": "colored-small-marks",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow-half\\00005.png",
+          "outputSha256": "e0abb8987ee174574b7d141d6b4442a050e9aaac839e1c503a3ce3b48d3ab2c7",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9700619578361511,
+          "edgeF1": 1.0,
+          "psnrDb": 15.385063501309265,
+          "psnrScore": 0.3077012700261853,
+          "qualityScore": 0.8134531985328143,
+          "latencyMs": 357.28450000169687,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-07",
+          "category": "colored-seal",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow-half\\00006.png",
+          "outputSha256": "313a6d142aa89de25884c591482866782187768ccaac34b0cf714c1b0d1e1ef9",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9986355900764465,
+          "edgeF1": 1.0,
+          "psnrDb": 42.175233246777914,
+          "psnrScore": 0.8435046649355583,
+          "qualityScore": 0.9602621817682906,
+          "latencyMs": 362.2308000049088,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-08",
+          "category": "photograph-panel-text",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow-half\\00007.png",
+          "outputSha256": "ac591cc823c17508780b256876c12dac127113b6fb85b2a0ea3ec06a6c018425",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9794923663139343,
+          "edgeF1": 0.9975564588221495,
+          "psnrDb": 20.437046576865324,
+          "psnrScore": 0.4087409315373065,
+          "qualityScore": 0.8422237353722419,
+          "latencyMs": 374.9408000148833,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-09",
+          "category": "table-fine-lines",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow-half\\00008.png",
+          "outputSha256": "949329ef379652085b94ba5f626d66d978416ef5c4838607481e99180f783830",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.889194905757904,
+          "edgeF1": 0.9802072746531749,
+          "psnrDb": 11.35682486921467,
+          "psnrScore": 0.2271364973842934,
+          "qualityScore": 0.7509840143330826,
+          "latencyMs": 363.6433999927249,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-10",
+          "category": "sparse-control",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow-half\\00009.png",
+          "outputSha256": "a67c52479ee8b12d8dd2e0d46693531bceb59c6668ae7046ea5a55b25d1e3097",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9762603044509888,
+          "edgeF1": 1.0,
+          "psnrDb": 15.322054830437018,
+          "psnrScore": 0.30644109660874036,
+          "qualityScore": 0.8159274111551301,
+          "latencyMs": 382.351899985224,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-11",
+          "category": "blank-control",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow-half\\00010.png",
+          "outputSha256": "1424d1b648fa02fb70b50787baa95b26bb6f20d98c4dedf9b4823e53dd485ef4",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 1.0,
+          "edgeF1": 1.0,
+          "psnrDb": 42.39954817101216,
+          "psnrScore": 0.8479909634202432,
+          "qualityScore": 0.9619977408550608,
+          "latencyMs": 365.41179998312145,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-12",
+          "category": "unrecoverable-blackout",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-docshadow-half\\00011.png",
+          "outputSha256": "99e1460ab1e2c0e01a834f1a16f0d47168f976a8bf669cc6502cce86d1e54736",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.7046113610267639,
+          "edgeF1": 0.9071249755764799,
+          "psnrDb": 6.1722449993762485,
+          "psnrScore": 0.12344489998752498,
+          "qualityScore": 0.620073830131869,
+          "latencyMs": 370.31510000815615,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        }
+      ]
+    },
+    {
+      "name": "lighting-auto",
+      "outputRoot": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-auto",
+      "license": "record-model-terms-separately",
+      "delivery": "experiment-only",
+      "modelIdentity": "{\"docshadow\": \"docshadow:sha256:8c09b9320a0fb3c53806cdf9cb8410b3706c77caed81f4ec1cb0bf2cbd14b049:120041674\", \"uvdoc\": \"uvdoc:sha256:044b406398e8accf2b8c896043f22d318221e443bb095c55d184e97f3eb003f7:242890:sha256:3a58a04944e59578200d7b0ed02ccb3ade934e9d88efa21454fbb8b53fa40f02:31588352\"}",
+      "eligible": true,
+      "error": null,
+      "qualityScore": 0.8207768244580551,
+      "meanLatencyMs": 328.72854999732226,
+      "categories": {
+        "blank-control": 1.0,
+        "colored-paper": 0.7938005671707846,
+        "colored-seal": 1.0,
+        "colored-small-marks": 0.7907406235993139,
+        "flat-text": 1.0,
+        "hard-shadow": 0.7516395181016072,
+        "photograph-panel-text": 0.7796349721898974,
+        "shaded-gradient": 0.7907984278176822,
+        "sparse-control": 0.7944779759713239,
+        "spine-shadow": 0.7736667852570372,
+        "table-fine-lines": 0.7536576102702541,
+        "unrecoverable-blackout": 0.620905413118761
+      },
+      "geometryMetrics": {},
+      "outputSetSha256": "d5c0ee4bb8aca781271810ddb471913bdc08771a10bcc44cd7f28aaa41989891",
+      "officialEvaluation": null,
+      "cases": [
+        {
+          "caseId": "lighting-01",
+          "category": "flat-text",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-auto\\00000.png",
+          "outputSha256": "c715dd4bdb8f6c9c0593f94b9485191b2b7b7ee15c1c3b6a6d75dbf48e390948",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 1.0,
+          "edgeF1": 1.0,
+          "psnrDb": 100.0,
+          "psnrScore": 1.0,
+          "qualityScore": 1.0,
+          "latencyMs": 17.75679999263957,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-02",
+          "category": "shaded-gradient",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-auto\\00001.png",
+          "outputSha256": "500fb773411dce2bd89dbbfc86e626540561b7d157bea11680019a8da7cf8a45",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9458087086677551,
+          "edgeF1": 1.0,
+          "psnrDb": 13.036901783438479,
+          "psnrScore": 0.2607380356687696,
+          "qualityScore": 0.7907984278176822,
+          "latencyMs": 437.24520000978373,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-03",
+          "category": "spine-shadow",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-auto\\00002.png",
+          "outputSha256": "e1f8d1f3804ddb7f54d3111a704140f3ff9272a5edbc2ff0fe8fc4ba1e8b25b3",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9107723236083984,
+          "edgeF1": 0.9998825877656451,
+          "psnrDb": 12.770892660712878,
+          "psnrScore": 0.2554178532142576,
+          "qualityScore": 0.7736667852570372,
+          "latencyMs": 448.0021999916062,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-04",
+          "category": "hard-shadow",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-auto\\00003.png",
+          "outputSha256": "86b7f105cbe4ebc42a177cc7bbc785fd1b79ed9ee5353d5b1406c88a6eb54178",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9010735154151917,
+          "edgeF1": 0.9643767781589847,
+          "psnrDb": 11.36868054341512,
+          "psnrScore": 0.2273736108683024,
+          "qualityScore": 0.7516395181016072,
+          "latencyMs": 440.76649998896755,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-05",
+          "category": "colored-paper",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-auto\\00004.png",
+          "outputSha256": "0b4d2de78f80bb1741160b79abd25e41156ccc36ac9b51c2eefb3f5da51a5e85",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9462031722068787,
+          "edgeF1": 1.0,
+          "psnrDb": 13.601827935537829,
+          "psnrScore": 0.27203655871075655,
+          "qualityScore": 0.7938005671707846,
+          "latencyMs": 425.51000000094064,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-06",
+          "category": "colored-small-marks",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-auto\\00005.png",
+          "outputSha256": "4cbb3f677c226bc142b5f15c8c38ae429f6a857413c24c51d131b9bd1172955a",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9456181526184082,
+          "edgeF1": 1.0,
+          "psnrDb": 13.042490984206028,
+          "psnrScore": 0.2608498196841206,
+          "qualityScore": 0.7907406235993139,
+          "latencyMs": 437.90639998042025,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-07",
+          "category": "colored-seal",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-auto\\00006.png",
+          "outputSha256": "975ae0649c6b1201a51a4babedf4c5fce65a8e52fa8dd414914b5043d9037c0a",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 1.0,
+          "edgeF1": 1.0,
+          "psnrDb": 100.0,
+          "psnrScore": 1.0,
+          "qualityScore": 1.0,
+          "latencyMs": 18.387400021310896,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-08",
+          "category": "photograph-panel-text",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-auto\\00007.png",
+          "outputSha256": "6ba47f51b562a7b9bca3de1f7956cc9603372d4b59dac8d061b1e150b2a1fa53",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9163335561752319,
+          "edgeF1": 0.9826103573476017,
+          "psnrDb": 14.5003529413525,
+          "psnrScore": 0.29000705882704997,
+          "qualityScore": 0.7796349721898974,
+          "latencyMs": 431.8079999939073,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-09",
+          "category": "table-fine-lines",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-auto\\00008.png",
+          "outputSha256": "180387976438f6a810c5893eca5351378618d5b0064f08aec4b7e0eee3b0c97a",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.8940664529800415,
+          "edgeF1": 0.9801400335843692,
+          "psnrDb": 11.457139270784964,
+          "psnrScore": 0.22914278541569927,
+          "qualityScore": 0.7536576102702541,
+          "latencyMs": 435.5922999966424,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-10",
+          "category": "sparse-control",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-auto\\00009.png",
+          "outputSha256": "8a3f1768552c545e808ad4257e0c6f089fac0e879a062f0f8dd64fcda097e1d6",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9572451710700989,
+          "edgeF1": 1.0,
+          "psnrDb": 12.743529797955874,
+          "psnrScore": 0.2548705959591175,
+          "qualityScore": 0.7944779759713239,
+          "latencyMs": 428.53699999977835,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-11",
+          "category": "blank-control",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-auto\\00010.png",
+          "outputSha256": "652121084832cc38c50029a9b7083780dd1b87389cb431b8da2ebafc115f6308",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 1.0,
+          "edgeF1": 1.0,
+          "psnrDb": 100.0,
+          "psnrScore": 1.0,
+          "qualityScore": 1.0,
+          "latencyMs": 17.47239998076111,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-12",
+          "category": "unrecoverable-blackout",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-auto\\00011.png",
+          "outputSha256": "09d32c9db0750ff24957afab44b37f8d4f541044a02762e37d1db65b1a9a5167",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.7063401341438293,
+          "edgeF1": 0.9072664308256945,
+          "psnrDb": 6.174484701265882,
+          "psnrScore": 0.12348969402531765,
+          "qualityScore": 0.620905413118761,
+          "latencyMs": 405.7584000111092,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        }
+      ]
+    },
+    {
+      "name": "lighting-direct-rgb",
+      "outputRoot": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-direct-rgb",
+      "license": "record-model-terms-separately",
+      "delivery": "experiment-only",
+      "modelIdentity": "{\"docshadow\": \"docshadow:sha256:8c09b9320a0fb3c53806cdf9cb8410b3706c77caed81f4ec1cb0bf2cbd14b049:120041674\"}",
+      "eligible": true,
+      "error": null,
+      "qualityScore": 0.7550759078133806,
+      "meanLatencyMs": 294.8455333316815,
+      "categories": {
+        "blank-control": 0.9396101221385984,
+        "colored-paper": 0.7776157443817222,
+        "colored-seal": 0.8001278978136712,
+        "colored-small-marks": 0.7811611319129248,
+        "flat-text": 0.8246231856532267,
+        "hard-shadow": 0.6939426781522939,
+        "photograph-panel-text": 0.7759716839382087,
+        "shaded-gradient": 0.7814048223743862,
+        "sparse-control": 0.6608542481517005,
+        "spine-shadow": 0.8124420795932783,
+        "table-fine-lines": 0.6286263234268954,
+        "unrecoverable-blackout": 0.5845309762236611
+      },
+      "geometryMetrics": {},
+      "outputSetSha256": "8536ae4bb63e2146d23514d4585942c966ba3626c74d29f55377cff0f16dfe88",
+      "officialEvaluation": null,
+      "cases": [
+        {
+          "caseId": "lighting-01",
+          "category": "flat-text",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-direct-rgb\\00000.png",
+          "outputSha256": "e037817bfcb31a739cce60518cf92a25da48275936c60256566aabe1a91609a2",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9158927202224731,
+          "edgeF1": 0.9900547657085094,
+          "psnrDb": 23.09100636811219,
+          "psnrScore": 0.4618201273622438,
+          "qualityScore": 0.8246231856532267,
+          "latencyMs": 298.3591000083834,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-02",
+          "category": "shaded-gradient",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-direct-rgb\\00001.png",
+          "outputSha256": "3ea32c759368003e1624bab463cae7162928a1fddd4234076339c5e445515aa9",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.8938133716583252,
+          "edgeF1": 0.9893749455850115,
+          "psnrDb": 16.47526429052728,
+          "psnrScore": 0.3295052858105456,
+          "qualityScore": 0.7814048223743862,
+          "latencyMs": 294.3929000175558,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-03",
+          "category": "spine-shadow",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-direct-rgb\\00002.png",
+          "outputSha256": "0b32250b0d6f0f81cf3fc647481fa16a7c3ad5ba104ac99039c1c09a7ad3ca5f",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9015520215034485,
+          "edgeF1": 0.9878141918965678,
+          "psnrDb": 22.079882469551222,
+          "psnrScore": 0.44159764939102447,
+          "qualityScore": 0.8124420795932783,
+          "latencyMs": 302.4211000010837,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-04",
+          "category": "hard-shadow",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-direct-rgb\\00003.png",
+          "outputSha256": "acde3abaac12106c1f3098c121519f74c8164db6d2f0eee54424fdff190977d0",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.7975513339042664,
+          "edgeF1": 0.9380864709122353,
+          "psnrDb": 10.723727324340702,
+          "psnrScore": 0.21447454648681405,
+          "qualityScore": 0.6939426781522939,
+          "latencyMs": 284.01730000041425,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-05",
+          "category": "colored-paper",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-direct-rgb\\00004.png",
+          "outputSha256": "c6dcc1c41851db96867fee3fde7d3ea4714764340a22018c5b4342f64b8b911d",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.8843238353729248,
+          "edgeF1": 0.986392777667404,
+          "psnrDb": 16.75043703273698,
+          "psnrScore": 0.33500874065473957,
+          "qualityScore": 0.7776157443817222,
+          "latencyMs": 292.6766999880783,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-06",
+          "category": "colored-small-marks",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-direct-rgb\\00005.png",
+          "outputSha256": "551330bdb563a1958f63c7a351b67900a10381fc331b25f84d704c42fadd3f53",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.8923780918121338,
+          "edgeF1": 0.9895468540910044,
+          "psnrDb": 16.54538687403266,
+          "psnrScore": 0.33090773748065316,
+          "qualityScore": 0.7811611319129248,
+          "latencyMs": 291.50449999724515,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-07",
+          "category": "colored-seal",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-direct-rgb\\00006.png",
+          "outputSha256": "2cb774cb1729e3a9d24fd7aba2865c5eac02072871674a75ba6bb8dd96a39464",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.8966094255447388,
+          "edgeF1": 0.9593107650086208,
+          "psnrDb": 21.77208536319052,
+          "psnrScore": 0.4354417072638104,
+          "qualityScore": 0.8001278978136712,
+          "latencyMs": 290.39509998983704,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-08",
+          "category": "photograph-panel-text",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-direct-rgb\\00007.png",
+          "outputSha256": "da498cefcd68ad7a936407758e290d04c2a41c9572842cdc238ecf34424afc03",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.8484309911727905,
+          "edgeF1": 0.9447455008551732,
+          "psnrDb": 22.150817530780216,
+          "psnrScore": 0.44301635061560435,
+          "qualityScore": 0.7759716839382087,
+          "latencyMs": 291.08139997697435,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-09",
+          "category": "table-fine-lines",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-direct-rgb\\00008.png",
+          "outputSha256": "0522846ca3aeb521ad2bf5f0894cb7342530879988c3ca01df6fc739ca5a0398",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.6916133761405945,
+          "edgeF1": 0.8821775222788867,
+          "psnrDb": 10.549409495992379,
+          "psnrScore": 0.21098818991984758,
+          "qualityScore": 0.6286263234268954,
+          "latencyMs": 286.81130000040866,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-10",
+          "category": "sparse-control",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-direct-rgb\\00009.png",
+          "outputSha256": "05eb03e1094c56c1d97a8b471d1c329eca4a30d4910537f1dace16fed3d669b6",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9883368611335754,
+          "edgeF1": 0.41025641025641024,
+          "psnrDb": 18.605147512933694,
+          "psnrScore": 0.3721029502586739,
+          "qualityScore": 0.6608542481517005,
+          "latencyMs": 298.3419999945909,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-11",
+          "category": "blank-control",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-direct-rgb\\00010.png",
+          "outputSha256": "b5b3dc1b9a6b38cd22391dd4adeeda559f87521b7a57f844b06e28e46484f497",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.9989724159240723,
+          "edgeF1": 1.0,
+          "psnrDb": 38.01450699455318,
+          "psnrScore": 0.7602901398910636,
+          "qualityScore": 0.9396101221385984,
+          "latencyMs": 307.8201000171248,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        },
+        {
+          "caseId": "lighting-12",
+          "category": "unrecoverable-blackout",
+          "outputPath": "J:\\NIX\\WRK\\Code\\UniScan\\.tmp\\experiments-20261003\\lighting-run\\candidates\\lighting-direct-rgb\\00011.png",
+          "outputSha256": "77d8114474562391d0a9901bf6c3f3ccb6fe51d5561b1e4d89dbdcf684cf2ffb",
+          "resizedToReference": false,
+          "referenceSize": [
+            480,
+            360
+          ],
+          "candidateOriginalSize": [
+            480,
+            360
+          ],
+          "aspectRatioLogError": 0.0,
+          "aspectRatioScore": 1.0,
+          "alignment": "identity",
+          "ssim": 0.6318262815475464,
+          "edgeF1": 0.8975958906492836,
+          "psnrDb": 6.186076466496029,
+          "psnrScore": 0.12372152932992059,
+          "qualityScore": 0.5845309762236611,
+          "latencyMs": 300.3248999884818,
+          "docunetMsSsim": null,
+          "aadOpenCvDisProxy": null,
+          "ocrEditDistance": null,
+          "ocrCer": null
+        }
+      ]
+    }
+  ]
+}

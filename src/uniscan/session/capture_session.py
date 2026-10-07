@@ -15,6 +15,7 @@ from uuid import uuid4
 import numpy as np
 
 from uniscan.core.dewarp import DewarpModel, normalize_control_curves, normalize_control_points
+from uniscan.core.lighting import normalize_shadow_options
 from uniscan.core.postprocess import POSTPROCESSING_OPTIONS
 from uniscan.core.preprocess import PreprocessSettings
 from uniscan.core.processing import PageProcessingDiagnostics, PageProcessingRequest
@@ -74,9 +75,16 @@ class ProcessingRecipe:
     source_fingerprint: str | None
     stage_order: str
     migration_reason: str | None
+    shadow_strength: float = field(default=1.0, kw_only=True)
+    shadow_protected_region: tuple[float, float, float, float] | None = field(
+        default=None, kw_only=True
+    )
 
     @classmethod
     def from_request(cls, request: PageProcessingRequest) -> "ProcessingRecipe":
+        strength, protected_region = normalize_shadow_options(
+            request.shadow_strength, request.shadow_protected_region
+        )
         return cls(
             schema_version=PROCESSING_RECIPE_SCHEMA_VERSION,
             orientation_method=request.orientation_method,
@@ -97,6 +105,8 @@ class ProcessingRecipe:
             auto_dewarp_uvdoc=request.auto_dewarp_uvdoc,
             auto_dewarp_uvdoc_grid=request.auto_dewarp_uvdoc_grid,
             shadow_method=request.shadow_method,
+            shadow_strength=strength,
+            shadow_protected_region=protected_region,
             postprocess_name=request.postprocess_name,
             preprocess_settings=(
                 asdict(request.preprocess_settings) if request.preprocess_settings else None
@@ -120,6 +130,9 @@ class ProcessingRecipe:
             raise ValueError(f"Unsupported processing recipe: {self.schema_version}")
         if self.stage_order != CANONICAL_STAGE_ORDER:
             raise ValueError(f"Unsupported processing stage order: {self.stage_order}")
+        strength, protected_region = normalize_shadow_options(
+            self.shadow_strength, self.shadow_protected_region
+        )
         model = DewarpModel(**self.dewarp_model) if self.dewarp_model is not None else None
         settings = (
             PreprocessSettings(**self.preprocess_settings)
@@ -138,6 +151,8 @@ class ProcessingRecipe:
             auto_dewarp_uvdoc=self.auto_dewarp_uvdoc,
             auto_dewarp_uvdoc_grid=self.auto_dewarp_uvdoc_grid,
             shadow_method=self.shadow_method,
+            shadow_strength=strength,
+            shadow_protected_region=protected_region,
             postprocess_name=self.postprocess_name,
             preprocess_settings=settings,
             page_layout=self.page_layout,
@@ -171,10 +186,18 @@ class ProcessingRecipe:
             normalized.setdefault("perspective_points", None)
             normalized.setdefault("stage_order", CANONICAL_STAGE_ORDER)
             normalized.setdefault("migration_reason", None)
+        if original_schema in {1, 2, 3, 4}:
+            normalized.setdefault("shadow_strength", 1.0)
+            normalized.setdefault("shadow_protected_region", None)
         try:
             recipe = cls(**normalized)
         except TypeError as exc:
             raise ValueError("Processing recipe fields are invalid.") from exc
+        strength, protected_region = normalize_shadow_options(
+            recipe.shadow_strength, recipe.shadow_protected_region
+        )
+        object.__setattr__(recipe, "shadow_strength", strength)
+        object.__setattr__(recipe, "shadow_protected_region", protected_region)
         string_fields = (
             recipe.orientation_method,
             recipe.deskew_method,

@@ -1,0 +1,336 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-10-05T19:29:21.321693+00:00",
+  "title": "Design System: UniScan Archive",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "displayName": "Forest action",
+        "role": "primary"
+      },
+      "primary_hover": {
+        "displayName": "Forest hover",
+        "role": "primary"
+      },
+      "primary_text": {
+        "displayName": "Primary foreground",
+        "role": "primary"
+      },
+      "selected_text": {
+        "displayName": "Native highlighted text",
+        "role": "primary"
+      },
+      "chrome": {
+        "displayName": "Warm paper chrome",
+        "role": "neutral"
+      },
+      "surface": {
+        "displayName": "Recessed surface",
+        "role": "neutral"
+      },
+      "line": {
+        "displayName": "Structural line",
+        "role": "neutral"
+      },
+      "text": {
+        "displayName": "Archive ink",
+        "role": "neutral"
+      },
+      "muted": {
+        "displayName": "Supporting ink",
+        "role": "neutral"
+      },
+      "accent": {
+        "displayName": "Forest accent",
+        "role": "primary"
+      },
+      "selection": {
+        "displayName": "Selection wash",
+        "role": "primary"
+      },
+      "hover": {
+        "displayName": "Hover wash",
+        "role": "primary"
+      },
+      "disabled": {
+        "displayName": "Disabled text",
+        "role": "neutral"
+      },
+      "canvas": {
+        "displayName": "Stone canvas",
+        "role": "neutral"
+      },
+      "canvas_text": {
+        "displayName": "Canvas message",
+        "role": "neutral"
+      },
+      "scroll": {
+        "displayName": "Scroll grip",
+        "role": "neutral"
+      },
+      "geometry": {
+        "displayName": "Geometry guide",
+        "role": "primary"
+      },
+      "geometry_edge": {
+        "displayName": "Geometry contrast edge",
+        "role": "primary"
+      },
+      "warning": {
+        "displayName": "Review state",
+        "role": "semantic"
+      },
+      "error": {
+        "displayName": "Error state",
+        "role": "semantic"
+      },
+      "dark-primary": {
+        "displayName": "Dark forest action",
+        "role": "primary"
+      },
+      "dark-primary_hover": {
+        "displayName": "Dark forest hover",
+        "role": "primary"
+      },
+      "dark-primary_text": {
+        "displayName": "Dark primary foreground",
+        "role": "primary"
+      },
+      "dark-selected_text": {
+        "displayName": "Dark native highlighted text",
+        "role": "primary"
+      },
+      "dark-chrome": {
+        "displayName": "Green charcoal chrome",
+        "role": "neutral"
+      },
+      "dark-surface": {
+        "displayName": "Dark recessed surface",
+        "role": "neutral"
+      },
+      "dark-line": {
+        "displayName": "Dark structural line",
+        "role": "neutral"
+      },
+      "dark-text": {
+        "displayName": "Dark archive ink",
+        "role": "neutral"
+      },
+      "dark-muted": {
+        "displayName": "Dark supporting ink",
+        "role": "neutral"
+      },
+      "dark-accent": {
+        "displayName": "Pale sage accent",
+        "role": "primary"
+      },
+      "dark-selection": {
+        "displayName": "Dark selection wash",
+        "role": "primary"
+      },
+      "dark-hover": {
+        "displayName": "Dark hover wash",
+        "role": "primary"
+      },
+      "dark-disabled": {
+        "displayName": "Dark disabled text",
+        "role": "neutral"
+      },
+      "dark-canvas": {
+        "displayName": "Deep charcoal canvas",
+        "role": "neutral"
+      },
+      "dark-canvas_text": {
+        "displayName": "Dark canvas message",
+        "role": "neutral"
+      },
+      "dark-scroll": {
+        "displayName": "Dark scroll grip",
+        "role": "neutral"
+      },
+      "dark-geometry": {
+        "displayName": "Dark geometry guide",
+        "role": "primary"
+      },
+      "dark-geometry_edge": {
+        "displayName": "Dark geometry contrast edge",
+        "role": "primary"
+      },
+      "dark-warning": {
+        "displayName": "Dark review state",
+        "role": "semantic"
+      },
+      "dark-error": {
+        "displayName": "Dark error state",
+        "role": "semantic"
+      }
+    },
+    "typographyMeta": {
+      "brand": {
+        "displayName": "Brand",
+        "purpose": "Toolbar identity using Qt system family."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Stage and capture inspector headings."
+      },
+      "panel": {
+        "displayName": "Panel",
+        "purpose": "Page rail and camera preview."
+      },
+      "empty-heading": {
+        "displayName": "Empty Heading",
+        "purpose": "Existing import prompt."
+      },
+      "stage-selected": {
+        "displayName": "Stage Selected",
+        "purpose": "Native-size label with weight emphasis."
+      }
+    },
+    "shadows": [],
+    "motion": [],
+    "breakpoints": [],
+    "nativePresentation": {
+      "platform": "Qt Widgets desktop (PySide6, Fusion)",
+      "toolingSupport": "Outside Impeccable web/iOS/Android platform vocabulary; browser snippets cannot validate Qt.",
+      "themeMapping": "Unprefixed frontmatter colors are light roles; dark- prefixed colors are dark equivalents.",
+      "fontPolicy": "Keep Qt system font, raising positive defaults below 10.5 pt. Page metadata separately clamps to 10.5 pt or 14 px.",
+      "fontAssets": "No bundled Source Sans. Offscreen renderer loads installed Segoe UI; production retains the system font.",
+      "focusPolicy": "Native button focus contours, field borders and the page-row perimeter are implemented by QSS and Qt painting.",
+      "geometryPolicy": "Document and camera painters draw geometry and contrast-edge contours separately from copied image pixels.",
+      "localCompactRule": "Only the thumbnail delegate compacts below a 260 px row width; no global web breakpoints.",
+      "assetPolicy": "Theme-specific field arrows and checkbox SVG are declared by package data and PyInstaller configuration; packaged build unverified."
+    },
+    "evidence": {
+      "record": "docs/qt_archive_design_2026-10-05.md",
+      "renders": [
+        "docs/images/qt_archive_light_2026-10-05.png",
+        "docs/images/qt_archive_dark_2026-10-05.png",
+        "docs/images/qt_archive_narrow_2026-10-05.png",
+        "docs/images/qt_archive_camera_2026-10-05.png",
+        "docs/images/qt_archive_camera_dark_2026-10-05.png",
+        "docs/images/qt_archive_camera_closed_2026-10-05.png",
+        "docs/images/qt_archive_camera_advanced_2026-10-05.png"
+      ],
+      "scope": "Source extraction plus main-worker record of offscreen Qt renders with synthetic pages; physical-camera, screen-reader, multiple-DPI and Linux/macOS validation not performed.",
+      "recordedValidation": "Record reports 78 passed in the three Qt test files plus tests/test_camera_capture.py, and scoped Ruff for six UI files; this documentation pass did not rerun them.",
+      "contrast": "Main reports tested text pairs at least 4.5:1 in both themes and tested geometry/canvas and scroll/chrome pairs at least 3:1; not whole-app certification.",
+      "cameraFixtures": "Stable light/dark streaming, closed and advanced camera states use a deterministic camera and detector substituted before window construction; confirmation performs no hardware calls and stream labels are fixture data.",
+      "reviewStatus": "Final read-only reviewer returned SHIP within the four-fix visual scope, all four resolved, after inspecting seven fresh offscreen images. This does not close broader workflow findings.",
+      "nativeHighlightedTextContrast": "Main reports actual Qt contrast of 8.78:1 dark and 7.40:1 light.",
+      "historical": "Legacy cobalt captures and older test counts do not certify Archive."
+    },
+    "nativeComponents": [
+      {
+        "name": "PDF export",
+        "refersTo": "export-primary",
+        "source": "src/uniscan/ui/qt_theme.py",
+        "selector": "QToolButton#primaryAction",
+        "states": "Primary default and hover use matching theme roles; focus uses the primary foreground contour; disabled uses surface, disabled text and line."
+      },
+      {
+        "name": "Capture Page",
+        "refersTo": "button-primary",
+        "source": "src/uniscan/ui/qt_capture.py",
+        "selector": "QPushButton[primary=\"true\"]",
+        "states": "Uses shared theme QSS; hover and press use primary_hover; focus uses primary_text; enabled state follows camera readiness."
+      },
+      {
+        "name": "Secondary action",
+        "refersTo": "button-secondary",
+        "source": "src/uniscan/ui/qt_theme.py",
+        "selector": "QPushButton",
+        "states": "Hover uses selection and accent border; press uses hover; focus uses accent contour."
+      },
+      {
+        "name": "Fields",
+        "refersTo": "input",
+        "source": "src/uniscan/ui/qt_theme.py",
+        "selector": "QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit",
+        "states": "Recessed surfaces, structural borders, accent focus; theme-specific SVG arrows and reserved spin-box subcontrols."
+      },
+      {
+        "name": "Stage navigation",
+        "refersTo": "stage-tab-selected",
+        "source": "src/uniscan/ui/qt_theme.py",
+        "selector": "QTabBar#stageNavigation::tab",
+        "states": "Selected stage retains chrome, adds accent text, straight underline and semibold weight; hover wash applies to unselected stages."
+      },
+      {
+        "name": "Page row",
+        "refersTo": "page-row-selected",
+        "source": "src/uniscan/ui/qt_page_delegate.py",
+        "states": "Selection wash and blended boundary; metadata uses explicit muted/review/error roles; pending text remains blended; focus paint stays on the perimeter; actual thumbnail pixels remain untinted."
+      },
+      {
+        "name": "Checkbox",
+        "refersTo": "checkbox-checked",
+        "source": "src/uniscan/ui/qt_theme.py",
+        "selector": "QCheckBox::indicator",
+        "states": "Recessed unchecked indicator; forest checked fill and source check SVG; disabled border uses disabled role."
+      }
+    ],
+    "workflow": {
+      "source": "src/uniscan/ui/qt_app.py",
+      "implementedOn": "2026-10-06",
+      "preview": "Retain zoom/pan per source/page/stage/input-output; clear foreign sources and reject stale generations.",
+      "edits": "Recalculate preserves settings. Stage reset is separately confirmed. Session-only recipe and split-marker Undo is bounded at 50 per page.",
+      "batch": "Independent processing action and explicit source/stage/target count with hidden-page count for confirmed copy.",
+      "export": "Visible blockers and native issue-list navigation to affected pages.",
+      "camera": "Persistent retake target; isolated clipboard import; failed delivery retry/discard; explicit close decision for held frames.",
+      "limits": "Undo history and undelivered camera frames are session-only. No new grid, matrix, structural Undo, crash-safe pending-frame storage or hardware validation.",
+      "verificationRecord": "docs/qt_workflow_2026-10-06.md",
+      "validation": "1209 tests passed in the final full run using a fresh short ASCII basetemp; scoped Ruff and git diff --check passed. Independent reviewer accepted the reviewed workflows after discard-state refresh was fixed. Physical camera and OS/DPI variants not tested.",
+      "captures": [
+        "docs/images/qt_workflow_light_2026-10-06.png",
+        "docs/images/qt_workflow_dark_2026-10-06.png",
+        "docs/images/qt_workflow_narrow_2026-10-06.png",
+        "docs/images/qt_workflow_batch_2026-10-06.png",
+        "docs/images/qt_workflow_retake_2026-10-06.png"
+      ]
+    }
+  },
+  "narrative": {
+    "northStar": "Archive",
+    "overview": "Archive is the user-approved visual direction for UniScan: warm, orderly and precise.\nPaper-adjacent chrome, forest actions and quiet controls frame the document without\ncompeting with its contents. The approved replacement retires the previous cobalt\nidentity. Real page imagery remains the visual evidence.\n\nThis is a native Qt Widgets desktop interface using PySide6 and the Fusion widget\nstyle. PRODUCT.md owns product facts. Archive describes the implemented presentation,\nnot a new workflow or a promise of additional editing capabilities. Impeccable's\nweb/iOS/Android platform vocabulary does not cover this Qt desktop; web detectors,\nCSS previews and browser checks cannot certify the application.",
+    "keyCharacteristics": [
+      "Warm light surfaces and deep green-charcoal dark surfaces.",
+      "Forest primary actions shared by camera capture and PDF export.",
+      "Compact, more square controls and quiet underlined stage navigation.",
+      "Native system typography and real, untinted page images.",
+      "Theme-aware icons, page states and dual-contour geometry guides."
+    ],
+    "rules": [
+      {
+        "name": "The Faithful Image Rule",
+        "body": "Theme colors belong to UI chrome and explicit overlays; do not apply a brand tint, texture or color wash to document pixels.",
+        "section": "colors"
+      },
+      {
+        "name": "The Native Type Rule",
+        "body": "Preserve the system-font base policy and native text metrics; do not replace them with an unshipped font or a web-only type scale.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat Surface Rule",
+        "body": "Use the existing tonal layers and thin boundaries for hierarchy; do not introduce decorative shadows into the Archive chrome.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do use the matching Archive theme roles for widgets, painted content and icons.",
+      "Do share forest primary styling between camera capture and PDF export.",
+      "Do keep stage selection quiet, with accented text and a straight underline.",
+      "Do preserve native system typography and the base-font minimum policy.",
+      "Do show real untinted previews, honest status text and contrasting geometry contours.",
+      "Do distinguish offscreen fixture evidence from physical-device and platform validation."
+    ],
+    "donts": [
+      "Don't restore cobalt as the Archive action or selection identity.",
+      "Don't claim a bundled Source Sans font, universal label-size floor or web breakpoint system.",
+      "Don't tint document imagery with the brand palette or infer quality from thumbnails.",
+      "Don't confuse session-only recipe/split-marker Undo with structural Undo or claim a new grid/matrix from this workflow iteration.",
+      "Don't certify platform, assistive-technology or camera testing from source review or historical captures."
+    ]
+  }
+}

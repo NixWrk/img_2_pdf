@@ -1,0 +1,105 @@
+{
+  "cases": [
+    {
+      "category": "clean",
+      "generationTruth": {
+        "gaussianSigma": 0,
+        "noiseStdDev": 0
+      },
+      "id": "blur-000",
+      "input": "inputs/000.png",
+      "inputSha256": "5c8f1c6125104b286c367f215fe4555569361e55f5ca348b448cda27be9f8a33",
+      "output": "000.png",
+      "reference": "references/000.png",
+      "referenceSha256": "5c8f1c6125104b286c367f215fe4555569361e55f5ca348b448cda27be9f8a33",
+      "weight": 1
+    },
+    {
+      "category": "mild-blur",
+      "generationTruth": {
+        "gaussianSigma": 0.65,
+        "noiseStdDev": 0
+      },
+      "id": "blur-001",
+      "input": "inputs/001.png",
+      "inputSha256": "b7511497ec1f6627a9b5bfb43bbd99e52152cefcc4bc3723dea14b5e65c682c0",
+      "output": "001.png",
+      "reference": "references/001.png",
+      "referenceSha256": "5c8f1c6125104b286c367f215fe4555569361e55f5ca348b448cda27be9f8a33",
+      "weight": 1
+    },
+    {
+      "category": "blur",
+      "generationTruth": {
+        "gaussianSigma": 1.1,
+        "noiseStdDev": 0
+      },
+      "id": "blur-002",
+      "input": "inputs/002.png",
+      "inputSha256": "cd15d400e3e4ad904418721c6b20d3f93aef1d9535cc8e04231f7198581b3902",
+      "output": "002.png",
+      "reference": "references/002.png",
+      "referenceSha256": "5c8f1c6125104b286c367f215fe4555569361e55f5ca348b448cda27be9f8a33",
+      "weight": 1
+    },
+    {
+      "category": "strong-blur",
+      "generationTruth": {
+        "gaussianSigma": 1.8,
+        "noiseStdDev": 0
+      },
+      "id": "blur-003",
+      "input": "inputs/003.png",
+      "inputSha256": "73ad46e01824a7b77cc334257ee5fcf5f11fc589658b57a944d05eef72bba00b",
+      "output": "003.png",
+      "reference": "references/003.png",
+      "referenceSha256": "5c8f1c6125104b286c367f215fe4555569361e55f5ca348b448cda27be9f8a33",
+      "weight": 1
+    },
+    {
+      "category": "blur-noise",
+      "generationTruth": {
+        "gaussianSigma": 1.1,
+        "noiseStdDev": 2
+      },
+      "id": "blur-004",
+      "input": "inputs/004.png",
+      "inputSha256": "d2edead0236097de2dc58b09174e84cc0c1ea448eb0bd162fc771862e3e5588b",
+      "output": "004.png",
+      "reference": "references/004.png",
+      "referenceSha256": "5c8f1c6125104b286c367f215fe4555569361e55f5ca348b448cda27be9f8a33",
+      "weight": 1
+    },
+    {
+      "category": "blank",
+      "generationTruth": {
+        "gaussianSigma": 0,
+        "noiseStdDev": 0
+      },
+      "id": "blur-005",
+      "input": "inputs/005.png",
+      "inputSha256": "c8ef56b8af99fc9443fe32ee7b98f6d93fdcefa324fd880263403021d2b82c5e",
+      "output": "005.png",
+      "reference": "references/005.png",
+      "referenceSha256": "c8ef56b8af99fc9443fe32ee7b98f6d93fdcefa324fd880263403021d2b82c5e",
+      "weight": 1
+    }
+  ],
+  "corpusVersion": "synthetic-blur-pilot-v1",
+  "metricWeights": {
+    "edgeF1": 0.3,
+    "psnr": 0.25,
+    "ssim": 0.45
+  },
+  "provenance": {
+    "generator": "uniscan.tools.restoration_corpus",
+    "limitations": "Six small synthetic English pages, not camera scans or a holdout. Blur/noise destroy information; no claim of uniquely recoverable text. Cyrillic, photographs, geometry and real lighting are untested.",
+    "numpy": "2.4.6",
+    "opencv": "4.13.0",
+    "seed": 20261003,
+    "type": "synthetic",
+    "version": 1
+  },
+  "schemaVersion": 1,
+  "task": "restoration"
+}

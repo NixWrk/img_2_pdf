@@ -1,0 +1,170 @@
+{
+  "schemaVersion": 1,
+  "name": "identity",
+  "delivery": "experiment-only",
+  "license": "record-model-terms-separately",
+  "modelIdentity": "no-neural-weights",
+  "models": {},
+  "profile": "identity",
+  "description": "Unchanged input: mandatory preservation control",
+  "recipe": {
+    "schema_version": 4,
+    "orientation_method": "none",
+    "perspective_points": null,
+    "deskew_method": "none",
+    "deskew_angle_degrees": null,
+    "dewarp_method": "none",
+    "dewarp_model": null,
+    "dewarp_already_applied": false,
+    "uvdoc_cache_home": null,
+    "auto_dewarp_uvdoc": false,
+    "auto_dewarp_uvdoc_grid": true,
+    "shadow_method": "none",
+    "postprocess_name": "None",
+    "preprocess_settings": null,
+    "page_layout": "none",
+    "page_dpi": 300,
+    "page_margin_mm": 10.0,
+    "horizontal_alignment": "center",
+    "vertical_alignment": "center",
+    "lighting_diagnostics": false,
+    "source_fingerprint": null,
+    "stage_order": "orientation,dewarp,deskew,lighting,cleanup,layout",
+    "migration_reason": null,
+    "shadow_strength": 1.0,
+    "shadow_protected_region": null
+  },
+  "implementationSha256": "e6e3874c52475ddd8278f27462391445a3e524e67df077bb57501fb730fc8924",
+  "sourceManifestSha256": "b0f13e0f051203fc56546007bbc9473aac73680f20c8c0d9556827b9521537a4",
+  "sourceManifestIdentitySha256": "7ad0ef2756763c83f6baed72c8103ce1af45bfc5b34e0b23443575fef4e3ffca",
+  "runtime": {
+    "python": "3.11.0",
+    "platform": "Windows-10-10.0.19045-SP0",
+    "opencv": "4.13.0",
+    "numpy": "2.4.6",
+    "timing": "wall-clock processing only; first case includes lazy model initialization",
+    "memory": "not measured; Python allocation is not total model memory"
+  },
+  "outputs": {
+    "lighting-01": {
+      "path": "00000.png",
+      "latencyMs": 0.3102000046055764,
+      "inputSha256": "4ae476a67ad7e0c48a784a3a31f38861adb9148b0c95d9be01b729e11466701e",
+      "outputSha256": "c715dd4bdb8f6c9c0593f94b9485191b2b7b7ee15c1c3b6a6d75dbf48e390948",
+      "diagnostics": {
+        "applied": false,
+        "reason": "identity_control"
+      }
+    },
+    "lighting-02": {
+      "path": "00001.png",
+      "latencyMs": 0.2844999835360795,
+      "inputSha256": "fad18fd78ec390ce95e202d00dd49569ce5e97c9f92f2742caa14c54e4b29513",
+      "outputSha256": "500fb773411dce2bd89dbbfc86e626540561b7d157bea11680019a8da7cf8a45",
+      "diagnostics": {
+        "applied": false,
+        "reason": "identity_control"
+      }
+    },
+    "lighting-03": {
+      "path": "00002.png",
+      "latencyMs": 0.3467000206001103,
+      "inputSha256": "bbb699c4e8a943e4c5ea4c1647357dbdc1afb304b12d553a1c1d65d038cef410",
+      "outputSha256": "e1f8d1f3804ddb7f54d3111a704140f3ff9272a5edbc2ff0fe8fc4ba1e8b25b3",
+      "diagnostics": {
+        "applied": false,
+        "reason": "identity_control"
+      }
+    },
+    "lighting-04": {
+      "path": "00003.png",
+      "latencyMs": 0.2768999838735908,
+      "inputSha256": "6404491b22a59d3e9506c67934280309a94b9439963bae5c067b15ff6ee56eab",
+      "outputSha256": "86b7f105cbe4ebc42a177cc7bbc785fd1b79ed9ee5353d5b1406c88a6eb54178",
+      "diagnostics": {
+        "applied": false,
+        "reason": "identity_control"
+      }
+    },
+    "lighting-05": {
+      "path": "00004.png",
+      "latencyMs": 0.3423000162001699,
+      "inputSha256": "b0145a2e7ee4acf86a09cff8f1d2a1d3e8248b8fd0cbdf52fbce31ea583f0476",
+      "outputSha256": "0b4d2de78f80bb1741160b79abd25e41156ccc36ac9b51c2eefb3f5da51a5e85",
+      "diagnostics": {
+        "applied": false,
+        "reason": "identity_control"
+      }
+    },
+    "lighting-06": {
+      "path": "00005.png",
+      "latencyMs": 0.3769000177271664,
+      "inputSha256": "0eb763261b7333e1b7b3df4b7a5d9ffa4fc6a7476113131ea93fdd0cf8f7b74a",
+      "outputSha256": "4cbb3f677c226bc142b5f15c8c38ae429f6a857413c24c51d131b9bd1172955a",
+      "diagnostics": {
+        "applied": false,
+        "reason": "identity_control"
+      }
+    },
+    "lighting-07": {
+      "path": "00006.png",
+      "latencyMs": 0.09640000644139946,
+      "inputSha256": "1db1a56f025e39e83b162632d94f6d6b834d68792ac23f24dcc003a114df16ab",
+      "outputSha256": "975ae0649c6b1201a51a4babedf4c5fce65a8e52fa8dd414914b5043d9037c0a",
+      "diagnostics": {
+        "applied": false,
+        "reason": "identity_control"
+      }
+    },
+    "lighting-08": {
+      "path": "00007.png",
+      "latencyMs": 0.31709999893791974,
+      "inputSha256": "bc7fd0bd647a6d263ba38ac363057d8d0a7e7dbdcffb45c6b102fcb40b2bea9e",
+      "outputSha256": "6ba47f51b562a7b9bca3de1f7956cc9603372d4b59dac8d061b1e150b2a1fa53",
+      "diagnostics": {
+        "applied": false,
+        "reason": "identity_control"
+      }
+    },
+    "lighting-09": {
+      "path": "00008.png",
+      "latencyMs": 0.13010000111535192,
+      "inputSha256": "c78a2139917847e7aff01a830e35018f33f85e133d37165632084c980d5ad3ac",
+      "outputSha256": "180387976438f6a810c5893eca5351378618d5b0064f08aec4b7e0eee3b0c97a",
+      "diagnostics": {
+        "applied": false,
+        "reason": "identity_control"
+      }
+    },
+    "lighting-10": {
+      "path": "00009.png",
+      "latencyMs": 0.2681999758351594,
+      "inputSha256": "8ebee72718c5dc7b919fdbb0d75debfcedd24a345bd6fda7066336c3a9b9ec8b",
+      "outputSha256": "8a3f1768552c545e808ad4257e0c6f089fac0e879a062f0f8dd64fcda097e1d6",
+      "diagnostics": {
+        "applied": false,
+        "reason": "identity_control"
+      }
+    },
+    "lighting-11": {
+      "path": "00010.png",
+      "latencyMs": 0.16289998893626034,
+      "inputSha256": "e84b1a2b6a84d602cc735c1414dc5ab899b83f38732123dd325745cc52202734",
+      "outputSha256": "652121084832cc38c50029a9b7083780dd1b87389cb431b8da2ebafc115f6308",
+      "diagnostics": {
+        "applied": false,
+        "reason": "identity_control"
+      }
+    },
+    "lighting-12": {
+      "path": "00011.png",
+      "latencyMs": 0.3344999859109521,
+      "inputSha256": "ab53e63e27d55a904e78528319b8738d14ab139dec044d727a08679347c68dcb",
+      "outputSha256": "09d32c9db0750ff24957afab44b37f8d4f541044a02762e37d1db65b1a9a5167",
+      "diagnostics": {
+        "applied": false,
+        "reason": "identity_control"
+      }
+    }
+  }
+}
