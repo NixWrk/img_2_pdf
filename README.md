@@ -3,15 +3,15 @@
 [Download Book edition v0.2.3 for Windows x64](https://github.com/NixWrk/img_2_pdf/releases/download/v0.2.3/uniscan-0.2.3-windows-x64.zip) · [SHA-256](https://github.com/NixWrk/img_2_pdf/releases/download/v0.2.3/uniscan-0.2.3-windows-x64.zip.sha256) · [Release notes](https://github.com/NixWrk/img_2_pdf/releases/tag/v0.2.3)
 
 **Unsigned prerelease for testing.** Windows SmartScreen may show a warning.
-Extract the entire ZIP into a new folder and run `uniscan.exe` to open the Qt workspace.
 Clean-PC and physical camera checks are pending.
 
-Turn photographs, book spreads and existing scans into a document you can read, share or print.
-UniScan processes pages locally, keeps the source images and lets you correct individual pages.
-Export a raster PDF or a folder of page images. An imported PDF's text layer, links and
-bookmarks are lost in the exported raster copy. Keep the original if you need them.
+UniScan Book edition turns photos, scans and PDFs into a book with consistent margins.
+It separates facing pages, straightens the text and lightens shadows near the binding.
+Processing runs locally. Compare the result with the original before exporting a PDF or PNGs.
 
 ![UniScan comparing a photographed book leaf with the finished A5 page](docs/images/book-workspace.png)
+
+In this example, the pencil notes, red underline and library stamp remain visible after cleanup.
 
 ## Start UniScan
 
@@ -20,25 +20,7 @@ bookmarks are lost in the exported raster copy. Keep the original if you need th
 **File → About UniScan…** identifies the Qt Book edition and shows the path in use.
 If a shortcut opens the earlier interface, check which copy it targets.
 
-**Windows source checkout.** Install Python 3.11 or later, then run:
-
-```powershell
-.\run_uniscan.cmd
-```
-
-The first launch creates a virtual environment and installs the dependencies.
-Subsequent launches use that environment. To check the installation, run
-`.\run_uniscan.cmd doctor --gui-runtime`. The launcher loads this checkout's `src` directory.
-An executable under `dist` changes only when you rebuild the portable app.
-
-**Linux or macOS source checkout.** With Python 3.11 or later and a desktop session:
-
-```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install -e .
-python -m uniscan
-```
+![Book edition start screen with Add files, Add book, Add folder and Camera](docs/images/book-start.png)
 
 ## Prepare a book
 
@@ -85,6 +67,31 @@ the current work in **File → Reopen preserved document**. If pages are unavail
 recovery, review the affected page numbers before deciding whether to export only the
 available pages. On Windows the editor stores recoverable pages under `%LOCALAPPDATA%\UniScan`.
 To use a different local folder, set `UNISCAN_STATE_DIR` before launching.
+
+An exported PDF contains page images. Keep the original PDF if you need its searchable
+text, links or bookmarks.
+
+## Run Book edition from source
+
+**Windows source checkout.** Install Python 3.11 or later, then run:
+
+```powershell
+.\run_uniscan.cmd
+```
+
+The first launch creates a virtual environment and installs the dependencies.
+Subsequent launches use that environment. To check the installation, run
+`.\run_uniscan.cmd doctor --gui-runtime`. The launcher loads this checkout's `src` directory.
+An executable under `dist` changes only when you rebuild the portable app.
+
+**Linux or macOS source checkout.** With Python 3.11 or later and a desktop session:
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e .
+python -m uniscan
+```
 
 ## Convert from the command line
 
