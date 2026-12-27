@@ -4,6 +4,12 @@ All notable changes to UniScan are documented here. The project follows Semantic
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-27
+
+### Fixed
+
+- Pinned Ruff so Windows release checks and local development use the same lint rules.
+
 ## [0.2.0] - 2026-12-27
 
 ### Added
