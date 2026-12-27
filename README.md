@@ -1,5 +1,11 @@
 # UniScan
 
+[Download Book edition v0.2.3 for Windows x64](https://github.com/NixWrk/img_2_pdf/releases/download/v0.2.3/uniscan-0.2.3-windows-x64.zip) · [SHA-256](https://github.com/NixWrk/img_2_pdf/releases/download/v0.2.3/uniscan-0.2.3-windows-x64.zip.sha256) · [Release notes](https://github.com/NixWrk/img_2_pdf/releases/tag/v0.2.3)
+
+**Unsigned prerelease for testing.** Windows SmartScreen may show a warning.
+Extract the entire ZIP into a new folder and run `uniscan.exe` to open the Qt workspace.
+Clean-PC and physical camera checks are pending.
+
 UniScan is a local, Windows-first document preparation tool. It captures or imports pages, finds
 and rectifies the document, corrects geometry, cleans the image, lets you review the result, and
 exports processed images or a plain raster PDF.
@@ -445,7 +451,7 @@ inventory:
 .\scripts\build_windows.ps1
 ```
 
-Tagged CI creates a draft prerelease only. Public distribution still requires clean-machine and
+Tagged CI creates a draft prerelease only. Stable distribution still requires clean-machine and
 real-camera smoke evidence, archive/license review, checksum verification, Authenticode signing,
 and a deliberate manual publish. See the [release checklist](docs/release_checklist.md) and
 [manual smoke checklist](docs/manual_smoke_checklist.md).
