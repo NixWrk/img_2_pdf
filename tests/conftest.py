@@ -26,6 +26,7 @@ def quiet_tk(monkeypatch, pytestconfig):
         return
 
     import gc
+    import time
     import tkinter as tk
 
     # withdraw() would unmap the widgets and break geometry tests. Apply
@@ -33,7 +34,25 @@ def quiet_tk(monkeypatch, pytestconfig):
     for window_class in (tk.Tk, tk.Toplevel):
 
         def initialize(window, *args, _init=window_class.__init__, **kwargs):
-            _init(window, *args, **kwargs)
+            # Windows runners occasionally fail to read a Tcl library script
+            # during root creation. Never retry a test or a child dialog.
+            for attempt in range(3):
+                try:
+                    _init(window, *args, **kwargs)
+                    break
+                except tk.TclError as exc:
+                    message = str(exc)
+                    if (
+                        attempt == 2
+                        or not isinstance(window, tk.Tk)
+                        or not message.startswith(
+                            ("Can't find a usable init.tcl", "Can't find a usable tk.tcl")
+                        )
+                        or "couldn't read file" not in message
+                    ):
+                        raise
+                    gc.collect()
+                    time.sleep(0.2)
             if isinstance(window, tk.Tk) and not window._tkloaded:
                 return
             window.wm_attributes("-alpha", 0.0, "-toolwindow", True, "-disabled", True)

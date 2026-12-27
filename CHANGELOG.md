@@ -4,6 +4,12 @@ All notable changes to UniScan are documented here. The project follows Semantic
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-27
+
+### Fixed
+
+- Retry transient Tcl library read failures during Windows test window initialization.
+
 ## [0.2.2] - 2026-12-27
 
 ### Fixed
