@@ -52,6 +52,8 @@ def harness(workspace_module, quiet_tk):
     class Harness(workspace_module.CaptureWorkspaceMixin, ctk.CTk):
         def __init__(self):
             super().__init__()
+            # Tk otherwise caps test geometry at the CI desktop's work area.
+            self.maxsize(3000, 2000)
             self.geometry("1280x800")
             self.calls = []
             self.camera = None

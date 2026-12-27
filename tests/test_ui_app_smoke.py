@@ -69,6 +69,8 @@ def test_gui_constructs_with_all_tabs_and_closes_cleanly(tmp_path, monkeypatch) 
     from uniscan.ui import app as app_module
 
     app = app_module.UnifiedScanApp()
+    # Allow both test sizes even on a small Windows runner desktop.
+    app.maxsize(3000, 2000)
     preview_release = threading.Event()
     close_release = threading.Event()
     close_started = False

@@ -157,7 +157,9 @@ def test_autosave_recalculates_in_background_and_follows_page_identity(workspace
 
         app.deskew_method_var.set(next(k for k, v in DESKEW_UI_METHODS.items() if v == "manual"))
         app.manual_deskew_angle_var.set(3.0)
-        saved = json.loads(app.autosave_path.with_name("stage_drafts.json").read_text())
+        saved = json.loads(
+            app.autosave_path.with_name("stage_drafts.json").read_text(encoding="utf-8")
+        )
         recovered = ProcessingRecipe.from_payload(saved["pages"][first.entry_id]["recipe"])
         assert recovered.deskew_angle_degrees == 3.0
         with pytest.raises(ValueError, match="pending or failed"):
@@ -198,7 +200,10 @@ def test_autosave_recalculates_in_background_and_follows_page_identity(workspace
         assert_rendered_pixels(first.current_image, expected_pixels)
         assert app.autosave_path.exists()
         assert (
-            json.loads(app.autosave_path.with_name("stage_drafts.json").read_text())["pages"] == {}
+            json.loads(
+                app.autosave_path.with_name("stage_drafts.json").read_text(encoding="utf-8")
+            )["pages"]
+            == {}
         )
         assert app._entries_for_export() == app.session.entries
         select_page(app, 0)
@@ -532,7 +537,7 @@ def test_failed_background_save_preserves_stable_page_and_can_retry(workspace, m
     assert "Needs attention" in app.stage_status_var.get()
     with pytest.raises(ValueError, match="pending or failed"):
         app._entries_for_export()
-    saved = json.loads(app.autosave_path.with_name("stage_drafts.json").read_text())
+    saved = json.loads(app.autosave_path.with_name("stage_drafts.json").read_text(encoding="utf-8"))
     assert (
         ProcessingRecipe.from_payload(saved["pages"][entry.entry_id]["recipe"]).orientation_method
         == "90"

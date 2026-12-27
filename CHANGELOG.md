@@ -4,6 +4,13 @@ All notable changes to UniScan are documented here. The project follows Semantic
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-27
+
+### Fixed
+
+- Matched the Windows packaging dependencies to the audited versions and made desktop
+  tests independent of the runner's display size and default text encoding.
+
 ## [0.2.1] - 2026-12-27
 
 ### Fixed
