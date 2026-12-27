@@ -6,6 +6,7 @@ import queue
 import json
 import sys
 import threading
+from bisect import bisect_left
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -13,55 +14,167 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PySide6.QtCore import Qt, QTimer, QSize
-from PySide6.QtGui import QAction, QImage, QKeySequence
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QSize
+from PySide6.QtGui import QAction, QIcon, QImage, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
-    QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
-    QPushButton, QScrollArea, QSplitter, QStackedWidget, QTabBar, QDialog, QDialogButtonBox,
-    QTabWidget, QToolBar, QVBoxLayout, QWidget,
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSplitter,
+    QStackedWidget,
+    QTabBar,
+    QDialog,
+    QDialogButtonBox,
+    QSizePolicy,
+    QSpinBox,
+    QTabWidget,
+    QToolBar,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
 )
 
+import uniscan
 from uniscan.application.controller import ApplicationController
-from uniscan.application.document_workspace import DocumentWorkspace
+from uniscan.application.document_workspace import DocumentWorkspace, needs_attention
 from uniscan.application.stage_workflow import STAGES, stage_preview_requests, stage_status
+from uniscan.core.boundary_review import (
+    BOUNDARY_NOT_DETECTED_REASON,
+    CONTENT_OUTSIDE_BOUNDARY_REASON,
+    EMPTY_OUTPUT_REASON,
+    LARGE_DARK_BORDER_REASON,
+)
+from uniscan.core.cleanup import (
+    BINARIZATION_FIXED,
+    BINARIZATION_NONE,
+    DESPECKLE_CONSERVATIVE,
+    DESPECKLE_NONE,
+    DESPECKLE_NORMAL,
+    DESPECKLE_STRONG,
+)
 from uniscan.core.dewarp import DewarpModel
 from uniscan.core.preprocess import PreprocessSettings
 from uniscan.core.processing import PageProcessingRequest, process_document_page
 from uniscan.io.loaders import IMG_EXTS, PDF_EXTS, imread_unicode
-from uniscan.session import default_autosave_path
+from uniscan.session import default_state_dir
 from uniscan.ui.qt_canvas import ImageCanvas
 from uniscan.ui.qt_capture import QtCaptureWidget
 from uniscan.ui.qt_theme import apply_theme
-from uniscan.ui.qt_icons import icon
+from uniscan.ui.qt_icons import icon, scanner_mark
 from uniscan.ui.qt_page_delegate import PageDelegate, THUMBNAIL_ROLE, STATE_ROLE
 
 
-STAGE_TITLES = ["Boundaries", "Spread", "Orientation", "Page waves", "Deskew",
-                "Lighting", "Cleanup", "Layout", "Result"]
+STAGE_TITLES = [
+    "Boundaries",
+    "Spread",
+    "Orientation",
+    "Page waves",
+    "Deskew",
+    "Lighting",
+    "Cleanup",
+    "Layout",
+    "Result",
+]
+
+_OUTPUT_STYLES = (
+    ("Natural", "None"),
+    ("Clean text", "Clean Text"),
+    ("Book", "Book"),
+    ("Black & white", "Black and White"),
+)
+
+_REVIEW_REASONS = {
+    CONTENT_OUTSIDE_BOUNDARY_REASON: "The suggested crop may cut off text or marks.",
+    BOUNDARY_NOT_DETECTED_REASON: "Page edges could not be detected.",
+    LARGE_DARK_BORDER_REASON: "A large dark area touches the page edge.",
+    EMPTY_OUTPUT_REASON: "The suggested crop produced an empty image.",
+}
+_RECOVERY_NOTE = "Saved result could not be verified. Review the page and reprocess it."
+
+
+def _review_note(entry):
+    reasons = [
+        _REVIEW_REASONS.get(reason, reason.replace("_", " ").strip())
+        for reason in entry.review_reasons
+        if reason.strip()
+    ]
+    if entry.recovery_required:
+        reasons.insert(0, _RECOVERY_NOTE)
+    return " ".join(reasons) or "Check the page edges or keep the full image."
+
+
+def _output_style(request):
+    # A manual threshold can turn even the unmodified colour mode into binary output.
+    settings = request.preprocess_settings
+    if (
+        request.postprocess_name != "Black and White"
+        and settings
+        and (settings.apply_threshold or settings.binarization_method != BINARIZATION_NONE)
+    ):
+        return "Custom"
+    return request.postprocess_name
+
+
+class PageTitle(QLabel):
+    """Fit a filename to the preview header while exposing its full text to Qt."""
+
+    def setText(self, title):
+        self.setAccessibleName(title)
+        self.setToolTip(title)
+        super().setText(
+            self.fontMetrics().elidedText(title, Qt.TextElideMode.ElideMiddle, self.width())
+        )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.setText(self.toolTip())
+
+
+_COMPACT_WORKSPACE_WIDTH = 980
 
 
 class UniScanWindow(QMainWindow):
     def __init__(self, controller=None):
         super().__init__()
-        self.controller = controller or ApplicationController(default_autosave_path().parent)
+        self.controller = controller or ApplicationController(default_state_dir())
         self.workspace = DocumentWorkspace(self.controller.session)
+        self._page_numbers = self.controller.session.available_page_numbers
         self._loading = False
         self._selected_ids = self.controller.selected_ids.copy()
-        self._known_ids = {entry.entry_id for entry in self.controller.session.entries}
+        self._automatic_imports: set[str] = set()
+        self._book_imports: set[str] = set()
+        self._capture_automatic: bool | None = None
         self._row_signature = None
         self._preview_generation = 0
         self._preview_cancel = threading.Event()
         self._preview_results = queue.SimpleQueue()
-        self._preview_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="page-preview")
+        self._preview_executor = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="page-preview"
+        )
         self._retake_id = None
         self._view_states = OrderedDict()
         self._canvas_keys = {"before": None, "after": None}
         self._preview_target = None
         self._region_editing = False
+        self._correcting = False
+        self._problem_ids = ()
+        self._last_unavailable_problem = None
         self.setWindowTitle("UniScan")
+        self.setWindowIcon(QIcon(scanner_mark(64)))
         self.resize(1360, 860)
-        self.setMinimumSize(1000, 680)
+        self.setMinimumSize(720, 520)
         self.setAcceptDrops(True)
         self._build()
         apply_theme(QApplication.instance())
@@ -74,31 +187,89 @@ class UniScanWindow(QMainWindow):
         self._edit_timer.timeout.connect(self._process_selected)
         self._refresh_document()
 
+    def _show_about(self):
+        frozen = getattr(sys, "frozen", False)
+        location = sys.executable if frozen else Path(uniscan.__file__).resolve().parent
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("About UniScan")
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setIconPixmap(scanner_mark(56, dark=self.theme.currentText() == "Dark"))
+        dialog.setText(f"UniScan {uniscan.__version__}  ·  Qt · Book edition")
+        dialog.setInformativeText(
+            "Prepare scans and photos, correct individual pages and export images or PDF.\n\n"
+            f"{'Executable' if frozen else 'Package folder'}\n{location}"
+        )
+        dialog.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
+        dialog.exec()
+
     def _build(self):
+        menu = self.menuBar()
+        menu.setObjectName("documentMenu")
+        file_menu = menu.addMenu("&File")
+        self.new_action = file_menu.addAction("New document…")
+        self.new_action.setShortcut(QKeySequence.StandardKey.New)
+        self.new_action.triggered.connect(self._new_document)
+        self.reopen_menu = file_menu.addMenu("Reopen preserved document")
+        file_menu.addSeparator()
+        self.book_action = file_menu.addAction("Add book…")
+        self.book_action.setShortcut(QKeySequence("Ctrl+Shift+B"))
+        self.book_action.setToolTip("Split detected spreads and clean the new pages for A5")
+        self.book_action.triggered.connect(lambda: self.add_files(book=True))
+        file_menu.addSeparator()
+        about = QAction("About UniScan…", self)
+        about.setMenuRole(QAction.MenuRole.NoRole)
+        about.triggered.connect(self._show_about)
+        file_menu.addAction(about)
+        file_menu.aboutToShow.connect(self._update_preserved_menu)
         toolbar = QToolBar("Document", self)
+        self._document_toolbar = toolbar
         toolbar.setMovable(False)
         toolbar.setObjectName("documentToolbar")
         toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        toolbar.setIconSize(QSize(20, 20))
-        self.addToolBar(toolbar)
+        toolbar.setIconSize(QSize(18, 18))
+        identity = QWidget(menu)
+        identity_layout = QHBoxLayout(identity)
+        identity_layout.setContentsMargins(14, 0, 10, 0)
+        identity_layout.setSpacing(8)
+        mark = QLabel()
+        mark.setObjectName("scannerMark")
+        identity_layout.addWidget(mark)
         brand = QLabel("UniScan")
         brand.setObjectName("brand")
-        toolbar.addWidget(brand)
-        toolbar.addSeparator()
+        identity_layout.addWidget(brand)
+        # Share a single header while keeping the platform's File menu and shortcuts.
+        if menu.isNativeMenuBar():
+            self.addToolBar(toolbar)
+            toolbar.addWidget(identity)
+        else:
+            menu.setCornerWidget(identity, Qt.Corner.TopLeftCorner)
+            menu.setCornerWidget(toolbar, Qt.Corner.TopRightCorner)
+        add_files = toolbar.addAction(icon("add"), "Add files")
+        add_files.triggered.connect(self.add_files)
+        add_files.setShortcut(QKeySequence.StandardKey.Open)
+        add_button = toolbar.widgetForAction(add_files)
+        add_button.setObjectName("addFilesAction")
+        add_button.setProperty("iconName", "add")
+        add_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        sources = QMenu(add_button)
+        sources.addAction(self.book_action)
         for title, callback, shortcut in (
-            ("Add files", self.add_files, QKeySequence.StandardKey.Open),
             ("Add folder", self.add_folder, "Ctrl+Shift+O"),
             ("Paste", self.paste, QKeySequence.StandardKey.Paste),
             ("Camera", lambda: self.tabs.setCurrentIndex(1), "Ctrl+Shift+C"),
         ):
-            action = toolbar.addAction(title)
-            action.setIcon(icon({"Add files": "document", "Add folder": "folder",
-                                 "Camera": "camera"}.get(title, "document")))
-            toolbar.widgetForAction(action).setProperty("iconName", {
-                "Add files": "document", "Add folder": "folder", "Camera": "camera"}.get(title, "document"))
+            action = sources.addAction(title)
             action.triggered.connect(callback)
             action.setShortcut(QKeySequence(shortcut))
+            self.addAction(action)
+        add_button.setMenu(sources)
         toolbar.addSeparator()
+        self.export_images_action = toolbar.addAction(icon("images"), "Export images")
+        toolbar.widgetForAction(self.export_images_action).setProperty("iconName", "images")
+        self.export_images_action.triggered.connect(self.export_images)
         self.export_action = toolbar.addAction("Export PDF")
         self.export_action.setIcon(icon("export"))
         toolbar.widgetForAction(self.export_action).setObjectName("primaryAction")
@@ -106,31 +277,44 @@ class UniScanWindow(QMainWindow):
         toolbar.widgetForAction(self.export_action).setProperty("iconPrimary", True)
         self.export_action.triggered.connect(self.export_pdf)
         self.export_action.setShortcut(QKeySequence("Ctrl+E"))
-        self.export_images_action = toolbar.addAction("Export images")
-        self.export_images_action.triggered.connect(self.export_images)
-        spacer = QWidget()
-        spacer.setSizePolicy(spacer.sizePolicy().Policy.Expanding, spacer.sizePolicy().Policy.Preferred)
-        toolbar.insertWidget(self.export_action, spacer)
         self.theme = QComboBox()
+        self.theme.setObjectName("themePicker")
+        self.theme.setAccessibleName("Color theme")
         self.theme.addItems(["Light", "Dark"])
         self.theme.currentTextChanged.connect(
-            lambda value: apply_theme(QApplication.instance(), dark=value == "Dark"))
+            lambda value: apply_theme(QApplication.instance(), dark=value == "Dark")
+        )
         toolbar.addWidget(self.theme)
         self.tabs = QTabWidget()
         self.tabs.setObjectName("workspaceTabs")
+        self.tabs.setIconSize(QSize(18, 18))
+        self.tabs.tabBar().setAccessibleName("Workspace or camera")
         self.setCentralWidget(self.tabs)
         document = QWidget()
         document.setObjectName("documentPage")
         self.tabs.addTab(document, "Workspace")
-        self.capture = QtCaptureWidget(on_pages=self._camera_pages,
-                                      on_status=self._set_status)
+        self.capture = QtCaptureWidget(on_pages=self._camera_pages, on_status=self._set_status)
+        self.capture.capture_one_button.clicked.connect(self._remember_capture_mode)
+        self.capture.capture_burst_button.clicked.connect(self._remember_capture_mode)
         self.capture.retakeCancelled.connect(self._cancel_retake)
         self.tabs.addTab(self.capture, "Camera")
         self.tabs.currentChanged.connect(self._tab_changed)
+        self.automatic_new = QCheckBox("Automatically process new pages")
+        self.automatic_new.setChecked(True)
+        self.automatic_new.setToolTip(
+            "Detect page edges and improve new imports and captures. "
+            "Changing this setting only affects the next batch."
+        )
+        import_options = QWidget()
+        import_layout = QHBoxLayout(import_options)
+        import_layout.setContentsMargins(8, 3, 16, 5)
+        import_layout.addWidget(self.automatic_new)
+        self.tabs.setCornerWidget(import_options)
         root = QVBoxLayout(document)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         self.stages = QTabBar()
+        self.stages.setAccessibleName("Correction stages")
         self.stages.setObjectName("stageNavigation")
         self.stages.setExpanding(True)
         self.stages.setUsesScrollButtons(True)
@@ -139,39 +323,69 @@ class UniScanWindow(QMainWindow):
         self.stages.setCurrentIndex(len(STAGES) - 1)
         self.stages.currentChanged.connect(self._stage_changed)
         root.addWidget(self.stages)
-        self.recovery_banner = QPushButton("Review unverified edits recovered from the previous interface")
+        self.recovery_banner = QPushButton(
+            "Review unverified edits recovered from the previous interface"
+        )
         self.recovery_banner.clicked.connect(self._review_legacy_recovery)
         root.addWidget(self.recovery_banner)
+        self.page_recovery_banner = QPushButton()
+        self.page_recovery_banner.clicked.connect(self._review_page_recovery)
+        root.addWidget(self.page_recovery_banner)
         splitter = QSplitter(Qt.Orientation.Horizontal)
         root.addWidget(splitter, 1)
         rail = QWidget()
-        rail.setMinimumWidth(240)
+        self.page_rail = rail
+        rail.setMinimumWidth(210)
         rail.setObjectName("pageRail")
         rail_layout = QVBoxLayout(rail)
-        self.acquisition_layout = rail_layout
-        rail_layout.setContentsMargins(16, 20, 12, 12)
-        rail_layout.setSpacing(12)
+        rail_layout.setContentsMargins(10, 12, 10, 10)
+        rail_layout.setSpacing(8)
+        rail_header = QHBoxLayout()
         rail_title = QLabel("Pages")
+        self.rail_title = rail_title
         rail_title.setObjectName("panelHeading")
-        rail_layout.addWidget(rail_title)
+        rail_header.addWidget(rail_title, 1)
         self.page_count = QLabel("No pages")
-        rail_layout.addWidget(self.page_count)
+        self.page_count.setObjectName("pageCount")
+        rail_header.addWidget(self.page_count)
+        rail_layout.addLayout(rail_header)
         self.filter = QComboBox()
-        self.filter.addItems(["All pages", "Needs review", "Custom settings"])
+        self.filter.setAccessibleName("Filter pages")
+        self.filter.addItems(["All pages", "Needs review", "Custom settings", "Problems (0)"])
         self.filter.currentIndexChanged.connect(self._filter_changed)
         rail_layout.addWidget(self.filter)
+        self.next_problem = QPushButton("Next problem")
+        self.next_problem.setShortcut(QKeySequence("F8"))
+        self.next_problem.setToolTip("Open the next page with a problem in document order (F8)")
+        self.next_problem.clicked.connect(self._next_problem)
+        rail_layout.addWidget(self.next_problem)
         self.pages = QListWidget()
         self.pages.setObjectName("pageList")
+        self.pages.setAccessibleName("Pages in export order")
         self.pages.setItemDelegate(PageDelegate(self.pages))
         self.pages.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.pages.setSpacing(5)
+        self.pages.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
+        self.pages.setSpacing(0)
+        self.pages.setMouseTracking(True)
         self.pages.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.pages.itemSelectionChanged.connect(self._selection_changed)
         rail_layout.addWidget(self.pages, 1)
         rail_actions = QHBoxLayout()
-        for text, callback in (("Up", lambda: self._move(-1)),
-                               ("Down", lambda: self._move(1)), ("Delete", self._delete)):
+        self.page_actions = {}
+        for text, callback in (
+            ("Up", lambda: self._move(-1)),
+            ("Down", lambda: self._move(1)),
+            ("Delete", self._delete),
+        ):
             button = QPushButton(text)
+            button.setAccessibleName(
+                {
+                    "Up": "Move selected pages up",
+                    "Down": "Move selected pages down",
+                    "Delete": "Delete selected pages",
+                }[text]
+            )
+            self.page_actions[text] = button
             button.clicked.connect(callback)
             rail_actions.addWidget(button)
         rail_layout.addLayout(rail_actions)
@@ -188,66 +402,191 @@ class UniScanWindow(QMainWindow):
         center_layout.setContentsMargins(0, 0, 0, 0)
         center_layout.setSpacing(0)
         preview_toolbar = QWidget()
+        self.preview_toolbar = preview_toolbar
         preview_toolbar.setObjectName("previewToolbar")
-        preview_bar = QHBoxLayout(preview_toolbar)
-        preview_bar.setContentsMargins(20, 12, 16, 12)
-        self.page_title = QLabel("Start your document")
+        self.preview_layout = QVBoxLayout(preview_toolbar)
+        self.preview_layout.setContentsMargins(14, 5, 12, 5)
+        self.preview_layout.setSpacing(4)
+        preview_bar = QHBoxLayout()
+        preview_bar.setSpacing(6)
+        self.preview_bar = preview_bar
+        self.preview_layout.addLayout(preview_bar)
+        self.rail_toggle = QPushButton("Pages")
+        self.rail_toggle.setAccessibleName("Show page list")
+        self.rail_toggle.setCheckable(True)
+        self.rail_toggle.toggled.connect(self._update_workspace_layout)
+        preview_bar.addWidget(self.rail_toggle)
+        self.page_title = PageTitle()
+        self.page_title.setObjectName("pageTitle")
+        self.page_title.setTextFormat(Qt.TextFormat.PlainText)
+        self.page_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         preview_bar.addWidget(self.page_title, 1)
+        self.style_tools = QWidget()
+        style_layout = QHBoxLayout(self.style_tools)
+        style_layout.setContentsMargins(0, 0, 0, 0)
+        style_layout.setSpacing(8)
+        self.style_label = QLabel("Appearance")
+        self.style_label.setObjectName("styleLabel")
+        self.output_style = QComboBox()
+        self.output_style.setAccessibleName("Output style")
+        self.style_label.setBuddy(self.output_style)
+        for title, key in _OUTPUT_STYLES:
+            self.output_style.addItem(title, key)
+        self.output_style.setItemData(
+            self.output_style.findData("Book"),
+            "Clean the binding and even out the paper. Pages without a fixed size use A5.",
+            Qt.ItemDataRole.ToolTipRole,
+        )
+        self.output_style.currentIndexChanged.connect(self._style_changed)
+        style_layout.addWidget(self.style_label)
+        style_layout.addWidget(self.output_style)
+        self.style_all = QPushButton("Apply to all…")
+        self.style_all.setAccessibleName("Apply output style to the whole document")
+        self.style_all.clicked.connect(lambda: self._apply_output_style(all_pages=True))
+        style_layout.addWidget(self.style_all)
+        preview_bar.addWidget(self.style_tools)
+        self.compare = QPushButton("Compare")
+        self.compare.setProperty("iconName", "compare")
+        self.compare.setCheckable(True)
+        self.compare.setToolTip("Show the original and the result side by side")
+        self.compare.clicked.connect(
+            lambda checked: self.view_mode.setCurrentText("Compare" if checked else "Stage output")
+        )
+        preview_bar.addWidget(self.compare)
         self.view_mode = QComboBox()
+        self.view_mode.setAccessibleName("Preview view")
         self.view_mode.addItems(["Stage output", "Stage input", "Compare"])
         self.view_mode.currentTextChanged.connect(lambda _value: self._request_preview())
         preview_bar.addWidget(self.view_mode)
         fit = QPushButton("Fit")
-        fit.setIcon(icon("fit"))
+        self.fit_button = fit
+        fit.setAccessibleName("Fit page to preview")
+        fit.setToolTip("Fit page to preview")
         fit.setProperty("iconName", "fit")
         fit.clicked.connect(lambda: (self.before.fit_image(), self.after.fit_image()))
         preview_bar.addWidget(fit)
-        center_layout.addWidget(preview_toolbar)
-        preview_feedback = QHBoxLayout()
+        self.correct_page = QPushButton("Correct page")
+        self.correct_page.setObjectName("correctPage")
+        self.correct_page.clicked.connect(self._toggle_correction)
+        preview_bar.addWidget(self.correct_page)
+        root.insertWidget(root.indexOf(splitter), preview_toolbar)
+        self.review_bar = QWidget()
+        self.review_bar.setObjectName("boundaryReview")
+        review_layout = QHBoxLayout(self.review_bar)
+        review_layout.setContentsMargins(12, 4, 12, 4)
+        self.review_note = QLabel()
+        self.review_note.setObjectName("reviewNote")
+        self.review_note.setTextFormat(Qt.TextFormat.PlainText)
+        self.review_note.setWordWrap(True)
+        review_layout.addWidget(self.review_note, 1)
+        self.edit_boundaries = QPushButton("Edit boundaries")
+        self.edit_boundaries.clicked.connect(lambda: self._set_stage("boundary", correcting=True))
+        review_layout.addWidget(self.edit_boundaries)
+        self.keep_source = QPushButton("Keep full source")
+        self.keep_source.clicked.connect(self._keep_full_source)
+        review_layout.addWidget(self.keep_source)
+        self.reprocess = QPushButton("Reprocess page")
+        self.reprocess.clicked.connect(self._process_selected)
+        review_layout.addWidget(self.reprocess)
+        root.insertWidget(root.indexOf(splitter), self.review_bar)
         self.preview_note = QLabel("")
+        self.preview_note.setObjectName("previewNote")
         self.preview_note.setWordWrap(True)
-        self.preview_note.setMinimumHeight(30)
         self.preview_note.setContentsMargins(20, 0, 12, 0)
-        preview_feedback.addWidget(self.preview_note, 1)
+        self.statusBar().addPermanentWidget(self.preview_note)
         self.preview_retry = QPushButton("Retry preview")
         self.preview_retry.clicked.connect(self._request_preview)
         self.preview_retry.hide()
-        preview_feedback.addWidget(self.preview_retry)
-        center_layout.addLayout(preview_feedback)
+        self.statusBar().addPermanentWidget(self.preview_retry)
         self.center_stack = QStackedWidget()
         center_layout.addWidget(self.center_stack, 1)
         empty = QWidget()
         empty.setObjectName("emptyState")
         empty_layout = QVBoxLayout(empty)
-        empty_layout.addStretch()
-        title = QLabel("Photos, scans, PDF or a connected camera")
+        empty_layout.setSpacing(8)
+        empty_layout.addStretch(4)
+        illustration = QLabel()
+        illustration.setObjectName("welcomeScanner")
+        empty_layout.addWidget(illustration, alignment=Qt.AlignmentFlag.AlignHCenter)
+        empty_layout.addSpacing(6)
+        title = QLabel("Start a document")
         title.setObjectName("emptyHeading")
         title.setWordWrap(True)
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         empty_layout.addWidget(title)
-        for text, callback in (("Add files", self.add_files), ("Add a folder", self.add_folder),
-                               ("Capture with a camera", lambda: self.tabs.setCurrentIndex(1))):
-            button = QPushButton(text)
-            if text == "Add files":
-                button.setProperty("primary", True)
-            button.setMaximumWidth(280)
-            button.clicked.connect(callback)
-            empty_layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignHCenter)
-        hint = QLabel("Drop files here or paste from the clipboard")
+        hint = QLabel("Drop photos, scans or PDFs here, or paste from the clipboard.")
+        hint.setObjectName("emptyHint")
+        hint.setWordWrap(True)
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         empty_layout.addWidget(hint)
-        empty_layout.addStretch()
+        empty_layout.addSpacing(12)
+        actions = QHBoxLayout()
+        actions.setSpacing(10)
+        actions.addStretch()
+        for text, symbol, callback in (
+            ("Add files", "add", self.add_files),
+            ("Add book", "book", self.book_action.trigger),
+            ("Add folder", "folder", self.add_folder),
+            ("Camera", "camera", lambda: self.tabs.setCurrentIndex(1)),
+        ):
+            button = QPushButton(text)
+            button.setProperty("iconName", symbol)
+            button.setIconSize(QSize(20, 20))
+            if text == "Add files":
+                button.setProperty("primary", True)
+                button.setProperty("iconPrimary", True)
+            elif symbol == "book":
+                button.setToolTip(self.book_action.toolTip())
+            button.clicked.connect(callback)
+            actions.addWidget(button)
+        actions.addStretch()
+        empty_layout.addLayout(actions)
+        empty_layout.addStretch(5)
         self.center_stack.addWidget(empty)
         self.preview_splitter = QSplitter(Qt.Orientation.Horizontal)
-        self.before = ImageCanvas()
-        self.after = ImageCanvas()
-        self.before.setObjectName("pageCanvas")
-        self.after.setObjectName("pageCanvas")
-        self.before.setToolTip("Input to this stage · Ctrl+wheel to zoom · Space+drag to pan")
-        self.after.setToolTip("Output of this stage · Ctrl+wheel to zoom · Space+drag to pan")
-        self.preview_splitter.addWidget(self.before)
-        self.preview_splitter.addWidget(self.after)
+        self.preview_splitter.setObjectName("comparison")
+        self.preview_splitter.setChildrenCollapsible(False)
+        self.before = ImageCanvas(fit_margin=18)
+        self.after = ImageCanvas(fit_margin=18)
+        self.before_caption = QLabel()
+        self.after_caption = QLabel()
+        for canvas, caption in (
+            (self.before, self.before_caption),
+            (self.after, self.after_caption),
+        ):
+            pane = QWidget()
+            pane_layout = QVBoxLayout(pane)
+            pane_layout.setContentsMargins(0, 0, 0, 0)
+            pane_layout.setSpacing(0)
+            caption.setObjectName("previewCaption")
+            caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            pane_layout.addWidget(caption)
+            canvas.setObjectName("pageCanvas")
+            pane_layout.addWidget(canvas, 1)
+            self.preview_splitter.addWidget(pane)
         self.center_stack.addWidget(self.preview_splitter)
+        no_match = QWidget()
+        no_match_layout = QVBoxLayout(no_match)
+        no_match_layout.addStretch()
+        no_match_layout.addWidget(
+            QLabel("No pages match this filter"), alignment=Qt.AlignmentFlag.AlignCenter
+        )
+        show_all = QPushButton("Show all pages")
+        show_all.clicked.connect(lambda: self.filter.setCurrentIndex(0))
+        no_match_layout.addWidget(show_all, alignment=Qt.AlignmentFlag.AlignCenter)
+        no_match_layout.addStretch()
+        self.center_stack.addWidget(no_match)
+        selection = QWidget()
+        selection_layout = QVBoxLayout(selection)
+        selection_layout.addStretch()
+        self.selection_summary = QLabel()
+        self.selection_summary.setObjectName("panelHeading")
+        selection_layout.addWidget(self.selection_summary, alignment=Qt.AlignmentFlag.AlignCenter)
+        self.process_selection = QPushButton("Process selected pages")
+        self.process_selection.clicked.connect(self._process_automatically)
+        selection_layout.addWidget(self.process_selection, alignment=Qt.AlignmentFlag.AlignCenter)
+        selection_layout.addStretch()
+        self.center_stack.addWidget(selection)
         self.before.cornersChanged.connect(self._corners_changed)
         self.before.curvesChanged.connect(self._curves_changed)
         self.before.regionChanged.connect(self._region_changed)
@@ -255,15 +594,16 @@ class UniScanWindow(QMainWindow):
         splitter.addWidget(center)
 
         scroll = QScrollArea()
+        self.inspector_scroll = scroll
         scroll.setObjectName("inspectorScroll")
         scroll.setWidgetResizable(True)
-        scroll.setMinimumWidth(300)
+        scroll.setMinimumWidth(245)
         scroll.setMaximumWidth(360)
         inspector = QWidget()
         inspector.setObjectName("inspector")
         self.inspector_layout = QVBoxLayout(inspector)
-        self.inspector_layout.setContentsMargins(20, 22, 20, 16)
-        self.inspector_layout.setSpacing(12)
+        self.inspector_layout.setContentsMargins(14, 12, 14, 12)
+        self.inspector_layout.setSpacing(9)
         self.stage_title = QLabel("Result")
         self.stage_title.setObjectName("inspectorHeading")
         font = self.stage_title.font()
@@ -273,22 +613,25 @@ class UniScanWindow(QMainWindow):
         self.inspector_layout.addWidget(self.stage_title)
         self.stage_state = QLabel("Choose a page")
         self.stage_state.setObjectName("stageState")
+        self.stage_state.setTextFormat(Qt.TextFormat.PlainText)
         self.stage_state.setWordWrap(True)
         self.inspector_layout.addWidget(self.stage_state)
         self.export_status = QLabel()
         self.export_status.setObjectName("scopeNote")
         self.export_status.setWordWrap(True)
-        self.inspector_layout.addWidget(self.export_status)
+        rail_layout.addWidget(self.export_status)
         self.export_review = QPushButton("Review export issues")
         self.export_review.clicked.connect(self._show_export_issues)
-        self.inspector_layout.addWidget(self.export_review)
+        rail_layout.addWidget(self.export_review)
         self.scope = QLabel("Edits affect the current page")
         self.scope.setObjectName("scopeNote")
         self.scope.setWordWrap(True)
         self.inspector_layout.addWidget(self.scope)
         modes = QHBoxLayout()
         self.auto_button = QPushButton("Recalculate")
-        self.auto_button.setToolTip("Reprocess this page using saved settings; manual corrections are kept")
+        self.auto_button.setToolTip(
+            "Reprocess this page using saved settings; manual corrections are kept"
+        )
         self.auto_button.clicked.connect(self._recalculate_stage)
         self.off_button = QPushButton("Disable")
         self.off_button.clicked.connect(lambda: self._stage_intent(False))
@@ -300,15 +643,16 @@ class UniScanWindow(QMainWindow):
         self.inspector_layout.addWidget(self.reset_button)
         self.undo_button = QPushButton("Undo last page edit")
         self.undo_button.clicked.connect(self._undo_edit)
-        self.undo_button.setToolTip("Undo recipe and split-position edits in this session; source replacements are not undone")
-        self.inspector_layout.addWidget(self.undo_button)
+        self.undo_button.setToolTip(
+            "Undo recipe and split-position edits in this session; source replacements are not undone"
+        )
         self.undo_action = QAction("Undo last page edit", self)
         self.undo_action.setShortcut(QKeySequence.StandardKey.Undo)
         self.undo_action.triggered.connect(self._undo_edit)
         self.addAction(self.undo_action)
         self.stage_controls = QWidget()
         self.stage_form = QFormLayout(self.stage_controls)
-        self.stage_form.setVerticalSpacing(14)
+        self.stage_form.setVerticalSpacing(10)
         self.stage_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.stage_form.setContentsMargins(0, 0, 0, 0)
         self.inspector_layout.addWidget(self.stage_controls)
@@ -328,6 +672,7 @@ class UniScanWindow(QMainWindow):
         self.stage_advanced_form = QFormLayout()
         self.stage_advanced_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         advanced_layout.addLayout(self.stage_advanced_form)
+        advanced_layout.addWidget(self.undo_button)
         self.inspector_layout.addWidget(self.advanced)
         self.advanced.hide()
         self.batch_panel = QWidget()
@@ -344,6 +689,7 @@ class UniScanWindow(QMainWindow):
         self.batch_source.currentIndexChanged.connect(self._update_batch_summary)
         batch_layout.addWidget(self.batch_source)
         self.batch_scope = QComboBox()
+        self.batch_scope.setAccessibleName("Pages receiving stage settings")
         self.batch_scope.addItems(["Selected pages", "All pages"])
         self.batch_scope.currentIndexChanged.connect(self._update_batch_summary)
         batch_layout.addWidget(self.batch_scope)
@@ -357,9 +703,9 @@ class UniScanWindow(QMainWindow):
         self.inspector_layout.addStretch()
         scroll.setWidget(inspector)
         splitter.addWidget(scroll)
-        splitter.setSizes([260, 800, 300])
-        splitter.setCollapsible(0, True)
-        splitter.setCollapsible(1, False)
+        splitter.setChildrenCollapsible(False)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([250, 800, 295])
         self.cancel_button = QPushButton("Cancel task")
         self.cancel_button.clicked.connect(lambda: self.controller.cancel())
         self.statusBar().addPermanentWidget(self.cancel_button)
@@ -372,13 +718,23 @@ class UniScanWindow(QMainWindow):
     def _entry(self):
         if len(self._selected_ids) != 1:
             return None
-        return next((entry for entry in self.controller.session.entries
-                     if entry.entry_id == self._selected_ids[0]), None)
+        return next(
+            (
+                entry
+                for entry in self.controller.session.entries
+                if entry.entry_id == self._selected_ids[0]
+            ),
+            None,
+        )
 
     def _recipe(self, entry):
+        if entry.recovery_required:
+            return self.controller.recipe(entry.entry_id)
         return self.controller.drafts.get(entry.entry_id) or (
-            entry.committed_processing.recipe.to_request() if entry.committed_processing
-            else PageProcessingRequest())
+            entry.committed_processing.recipe.to_request()
+            if entry.committed_processing
+            else PageProcessingRequest()
+        )
 
     def _set_status(self, message):
         self.statusBar().showMessage(str(message))
@@ -391,28 +747,50 @@ class UniScanWindow(QMainWindow):
             QMessageBox.warning(self, "UniScan", str(exc))
             return False
 
-    def add_files(self):
+    def add_files(self, *, book=False):
         paths, _ = QFileDialog.getOpenFileNames(
-            self, "Add photos, scans or PDF", "", "Documents (*.pdf *.png *.jpg *.jpeg *.tif *.tiff *.bmp *.webp)")
+            self,
+            "Add book — split detected spreads and clean pages for A5"
+            if book
+            else "Add photos, scans or PDF",
+            "",
+            "Documents (*.pdf *.png *.jpg *.jpeg *.tif *.tiff *.bmp *.webp)",
+        )
         if paths:
-            self._safe(lambda: self.controller.import_paths([Path(path) for path in paths]))
+            self._import_paths([Path(path) for path in paths], book=book)
 
     def add_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Add folder")
         if folder:
-            self._safe(lambda: self.controller.import_paths([Path(folder)]))
+            self._import_paths([Path(folder)])
+
+    def _import_paths(self, paths, *, book=False):
+        automatic = book or self.automatic_new.isChecked()
+        job = self._safe(
+            lambda: self.controller.import_paths(
+                paths, detect_document=automatic, split_spreads=book
+            )
+        )
+        if automatic and job:
+            (self._book_imports if book else self._automatic_imports).add(job)
 
     def paste(self):
         clipboard = QApplication.clipboard()
         mime = clipboard.mimeData()
         if mime.hasUrls():
             paths = [Path(url.toLocalFile()) for url in mime.urls() if url.isLocalFile()]
-            self._safe(lambda: self.controller.import_paths(paths))
+            self._import_paths(paths)
         elif mime.hasImage():
             image = clipboard.image().convertToFormat(QImage.Format.Format_RGB888)
-            data = np.frombuffer(image.bits(), dtype=np.uint8).reshape(image.height(), image.bytesPerLine())
-            rgb = data[:, :image.width() * 3].reshape(image.height(), image.width(), 3)
-            self._safe(lambda: self._add_new_images([("Pasted image", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))]))
+            data = np.frombuffer(image.bits(), dtype=np.uint8).reshape(
+                image.height(), image.bytesPerLine()
+            )
+            rgb = data[:, : image.width() * 3].reshape(image.height(), image.width(), 3)
+            self._safe(
+                lambda: self._add_new_images(
+                    [("Pasted image", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))]
+                )
+            )
         else:
             self._set_status("The clipboard has no image or local files")
 
@@ -431,34 +809,59 @@ class UniScanWindow(QMainWindow):
             elif path.suffix.lower() in IMG_EXTS | PDF_EXTS:
                 paths.append(path)
         if paths:
-            self._safe(lambda: self.controller.import_paths(paths))
+            self._import_paths(paths)
             event.acceptProposedAction()
 
-    def _add_new_images(self, items):
+    def _add_new_images(self, items, *, automatic=None):
+        if automatic is None:
+            automatic = self.automatic_new.isChecked()
+        if automatic:
+            job = self.controller.add_images(items, detect_document=True)
+            self._automatic_imports.add(job)
+            return job
         self.controller.add_images(items)
         # Frame publication is the acknowledgement boundary. UI refresh errors
         # must not make the camera retry an already published batch.
         self._safe(self._refresh_document)
         return True
 
+    def _remember_capture_mode(self):
+        # A timed burst can finish long after the shutter was pressed. Retried
+        # deliveries keep that same choice until the next capture starts.
+        self._capture_automatic = self.automatic_new.isChecked()
+
     def _camera_pages(self, items):
+        if self._capture_automatic is None:
+            self._remember_capture_mode()
+        automatic = self._capture_automatic
         if self._retake_id:
             if len(items) != 1:
-                raise ValueError("Retake accepts exactly one frame. Use normal capture to add a series.")
+                raise ValueError(
+                    "Retake accepts exactly one frame. Use normal capture to add a series."
+                )
             identity = self._retake_id
-            # Let the camera retain the frame if publication fails. Clear intent only
-            # after replace_source has committed; processing can then be retried separately.
+            if automatic:
+                return self.controller.replace_source(identity, items[0][1], detect_document=True)
             self.controller.replace_source(identity, items[0][1])
-            self._retake_id = None
-            self._safe(lambda: self.capture.set_retake_target(None))
-            self._invalidate_page_views(identity)
-            self._safe(lambda: self.controller.process_pages([identity]))
-            self._selected_ids = [identity]
-            self._safe(lambda: self.controller.select_pages([identity]))
-            self.tabs.setCurrentIndex(0)
-            self._safe(self._refresh_document)
-            return True
-        return self._add_new_images(items)
+            self._safe(lambda: self._finish_retake(identity, automatic=False))
+            accepted = True
+        else:
+            accepted = self._add_new_images(items, automatic=automatic)
+        if accepted is True:
+            self._capture_automatic = None
+        return accepted
+
+    def _finish_retake(self, identity, *, automatic):
+        # Publication succeeded. Subsequent processing/UI failures cannot cause
+        # a second replacement of an already acknowledged frame.
+        self._retake_id = None
+        self.capture.set_retake_target(None)
+        self._invalidate_page_views(identity)
+        self._process_pages([identity], automatic=automatic)
+        self._selected_ids = [identity]
+        self._safe(lambda: self.controller.select_pages([identity]))
+        self.tabs.setCurrentIndex(0)
+        self._refresh_document()
 
     def _cancel_retake(self):
         if self.capture.has_pending_delivery:
@@ -477,23 +880,187 @@ class UniScanWindow(QMainWindow):
 
     def _filter_changed(self, index):
         self._flush_edits()
-        self.workspace.set_filter(("all", "attention", "custom")[index])
+        self.workspace.set_filter(("all", "attention", "custom", "attention")[index])
         self._refresh_document()
+
+    def _visible_rows(self):
+        problems = self._problem_ids if self.filter.currentIndex() == 3 else self.controller.errors
+        return self.workspace.rows(error_ids=problems)
+
+    def _next_problem(self):
+        if not self._problem_ids:
+            return
+        session = self.controller.session
+        missing = {page.entry_id: page.position for page in session.quarantined_pages}
+        positions = {
+            entry.entry_id: position
+            for entry, position in zip(session.entries, self._page_numbers, strict=True)
+        }
+        positions.update(missing)
+        ordered = sorted(self._problem_ids, key=positions.__getitem__)
+        selected = self._selected_ids[-1] if self._selected_ids else None
+        start = positions.get(self._last_unavailable_problem or selected, 0)
+        identity = next(
+            (entry_id for entry_id in ordered if positions[entry_id] > start), ordered[0]
+        )
+        if identity in missing:
+            self._last_unavailable_problem = identity
+            self._review_page_recovery()
+            return
+        issue = next(
+            (issue for issue in self.controller.export_blockers() if issue.entry_id == identity),
+            None,
+        )
+        if issue is not None:
+            self._focus_export_issue(issue)
+        else:
+            self._open_page_stage(identity, "boundary")
+
+    def _toggle_correction(self):
+        if self._correcting:
+            self._set_stage("result", correcting=False)
+            self.correct_page.setFocus()
+        elif self._selected_ids:
+            self._set_stage("boundary", correcting=True)
+            self.stages.setFocus()
+
+    def _set_stage(self, stage, *, correcting):
+        self._flush_edits()
+        compact_boundary = (
+            correcting
+            and not self._correcting
+            and stage == "boundary"
+            and self.width() < _COMPACT_WORKSPACE_WIDTH
+        )
+        self._correcting = correcting
+        self._region_editing = False
+        self.stages.blockSignals(True)
+        self.stages.setCurrentIndex(next(i for i, item in enumerate(STAGES) if item.key == stage))
+        self.stages.blockSignals(False)
+        self.controller.active_stage = stage
+        if (
+            not correcting
+            or compact_boundary
+            or (stage == "result" and self.view_mode.currentText() == "Stage input")
+        ):
+            self.view_mode.blockSignals(True)
+            self.view_mode.setCurrentText("Stage input" if compact_boundary else "Stage output")
+            self.view_mode.blockSignals(False)
+        if not correcting:
+            self.rail_toggle.setChecked(False)
+        self._build_stage_controls()
+        self._request_preview()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "inspector_scroll"):
+            self._layout_header()
+            self._update_workspace_layout()
+            QTimer.singleShot(0, self, self._show_selected_page)
+
+    def _layout_header(self):
+        # A large system font may need two rows even at the minimum window width.
+        menu = self.menuBar()
+        if menu.isNativeMenuBar():
+            return
+        toolbar = self._document_toolbar
+        toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        corner = Qt.Corner.TopRightCorner
+        if menu.cornerWidget(corner) is toolbar:
+            if menu.sizeHint().width() > self.width():
+                menu.setCornerWidget(None, corner)
+                self.addToolBar(toolbar)
+                toolbar.show()
+        elif menu.sizeHint().width() + toolbar.sizeHint().width() <= self.width():
+            self.removeToolBar(toolbar)
+            menu.setCornerWidget(toolbar, corner)
+            toolbar.show()
+        # A combo embedded in a toolbar is lost in Qt's overflow menu. If even
+        # a whole row cannot fit the labels, retain all actions as named icons.
+        if toolbar.sizeHint().width() > self.width():
+            toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+
+    def _update_workspace_layout(self):
+        entries = self.controller.session.entries
+        selected = len(self._selected_ids)
+        editing = bool(selected and self._correcting)
+        compact = editing and self.width() < _COMPACT_WORKSPACE_WIDTH
+        show_rail = not compact or self.rail_toggle.isChecked()
+        self.page_rail.setVisible(self.controller.session.has_recoverable_state and show_rail)
+        self.rail_toggle.setVisible(compact)
+        self.inspector_scroll.setVisible(editing and not (compact and show_rail))
+        self.stages.setVisible(editing)
+        self.preview_toolbar.setVisible(bool(selected))
+        self.preview_note.setVisible(selected == 1)
+        result = bool(selected and self.active_stage == "result")
+        self.style_tools.setVisible(result)
+        self.style_all.setVisible(result and len(entries) > selected)
+        self.compare.setVisible(result and not editing and selected == 1)
+        self.view_mode.setVisible(editing and selected == 1)
+        self.fit_button.setVisible(selected == 1)
+        self.fit_button.setText("" if compact else "Fit")
+        self.correct_page.setText(
+            "Back to result" if editing else "Correct pages" if selected > 1 else "Correct page"
+        )
+        symbol = "back" if editing else "edit"
+        if self.correct_page.property("iconName") != symbol:
+            self.correct_page.setProperty("iconName", symbol)
+            self.correct_page.setIcon(icon(symbol, dark=self.theme.currentText() == "Dark"))
+        if result:
+            self._layout_style_tools()
+        self.center_stack.setCurrentIndex(
+            0 if not entries else 2 if not selected else 3 if selected > 1 else 1
+        )
+        self.selection_summary.setText(f"{selected} pages selected")
+        indices = self.workspace.indices_for_ids(self._selected_ids)
+        self.page_actions["Up"].setEnabled(bool(indices) and indices[0] > 0)
+        self.page_actions["Down"].setEnabled(bool(indices) and indices[-1] < len(entries) - 1)
+        self.page_actions["Delete"].setEnabled(bool(indices))
+
+    def _layout_style_tools(self):
+        # Reserve enough of the first row for a recognisable, middle-elided filename.
+        tools = (self.rail_toggle, self.compare, self.view_mode, self.fit_button, self.correct_page)
+        spacing = self.preview_bar.spacing()
+        required = 26 + spacing + self.page_title.fontMetrics().horizontalAdvance("Page 1 …024.png")
+        required += sum(item.sizeHint().width() + spacing for item in tools if not item.isHidden())
+        self.style_label.setVisible(self.width() >= _COMPACT_WORKSPACE_WIDTH)
+        wrap = required + self.style_tools.sizeHint().width() > self.width()
+        self.style_label.setVisible(wrap or self.width() >= _COMPACT_WORKSPACE_WIDTH)
+        if wrap and self.preview_bar.indexOf(self.style_tools) >= 0:
+            self.preview_layout.addWidget(self.style_tools, alignment=Qt.AlignmentFlag.AlignLeft)
+        elif not wrap and self.preview_bar.indexOf(self.style_tools) < 0:
+            self.preview_bar.insertWidget(
+                self.preview_bar.indexOf(self.page_title) + 1, self.style_tools
+            )
+
+    def _show_selected_page(self):
+        # A review notice or a changed inspector can shrink the list after selection.
+        selected = self.pages.selectedItems()
+        if len(selected) == 1:
+            self.pages.scrollToItem(selected[0])
 
     def _selection_changed(self):
         if self._loading:
             return
+        self._last_unavailable_problem = None
         self._flush_edits()
         self._region_editing = False
-        self._selected_ids = [item.data(Qt.ItemDataRole.UserRole) for item in self.pages.selectedItems()]
+        self._selected_ids = [
+            item.data(Qt.ItemDataRole.UserRole) for item in self.pages.selectedItems()
+        ]
         self.controller.select_pages(self._selected_ids)
         self._build_stage_controls()
         self._request_preview()
+        QTimer.singleShot(0, self, self._show_selected_page)
 
     def _stage_changed(self, _index):
         self._flush_edits()
+        self._correcting = True
         self._region_editing = False
         self.controller.active_stage = self.active_stage
+        if self.active_stage == "result" and self.view_mode.currentText() == "Stage input":
+            with QSignalBlocker(self.view_mode):
+                self.view_mode.setCurrentText("Stage output")
         self._build_stage_controls()
         self._request_preview()
 
@@ -503,54 +1070,146 @@ class UniScanWindow(QMainWindow):
             self._process_selected()
 
     def _refresh_document(self):
-        rows = self.workspace.rows(error_ids=self.controller.errors)
-        signature = tuple((row.entry_id, row.document_index, row.name, row.needs_attention,
-                           self.controller.session.entries[row.document_index].revision,
-                           row.entry_id in self.controller.drafts,
-                           row.entry_id in self.controller.pending_splits,
-                           self.controller.errors.get(row.entry_id)) for row in rows)
+        entries = self.controller.session.entries
+        missing = self.controller.session.quarantined_pages
+        total = len(entries) + len(missing)
+        self._page_numbers = self.controller.session.available_page_numbers
+        shown_missing = missing if self.filter.currentIndex() != 2 else ()
+        blocked_ids = {issue.entry_id for issue in self.controller.export_blockers()}
+        self._problem_ids = tuple(
+            page.entry_id
+            for page in entries
+            if page.entry_id in blocked_ids or needs_attention(page)
+        ) + tuple(page.entry_id for page in missing)
+        problem_count = len(self._problem_ids)
+        self.filter.setItemText(3, f"Problems ({problem_count})")
+        self.next_problem.setEnabled(bool(problem_count))
+        self.next_problem.setVisible(bool(problem_count))
+        rows = self._visible_rows()
+        signature = tuple(
+            (
+                row.entry_id,
+                row.document_index,
+                row.name,
+                row.needs_attention,
+                entries[row.document_index].review_reasons,
+                entries[row.document_index].recovery_required,
+                self.controller.session.entries[row.document_index].revision,
+                row.entry_id in self.controller.drafts,
+                row.entry_id in self.controller.pending_splits,
+                self.controller.errors.get(row.entry_id),
+            )
+            for row in rows
+        )
+        signature = signature, shown_missing
         if signature != self._row_signature:
+            # A split can replace a selected row with two selected children.
+            self._selected_ids = self.controller.selected_ids.copy()
             self._loading = True
             self.pages.clear()
             for row in rows:
-                state = ("Changes need attention" if row.entry_id in self.controller.errors else
-                         "Split pending" if row.entry_id in self.controller.pending_splits else
-                         "Changes pending" if row.entry_id in self.controller.drafts else
-                         "Needs review" if row.needs_attention else "")
-                item = QListWidgetItem(f"{row.document_index + 1:03d}  {row.name}" +
-                                       (f"\n{state}" if state else ""))
+                entry = entries[row.document_index]
+                state = (
+                    "Changes need attention"
+                    if row.entry_id in self.controller.errors
+                    else "Unverified result"
+                    if entry.recovery_required
+                    else "Split pending"
+                    if row.entry_id in self.controller.pending_splits
+                    else "Changes pending"
+                    if row.entry_id in self.controller.drafts
+                    else "Needs review"
+                    if row.needs_attention
+                    else ""
+                )
+                item = QListWidgetItem(
+                    f"{self._page_numbers[row.document_index]:03d}  {row.name}"
+                    + (f"\n{state}" if state else "")
+                )
                 item.setData(Qt.ItemDataRole.UserRole, row.entry_id)
-                item.setToolTip(row.name + (f"\n{state}" if state else ""))
-                entry = self.controller.session.entries[row.document_index]
+                tooltip = row.name + (f"\n{state}" if state else "")
+                if needs_attention(entry):
+                    tooltip += f"\n{_review_note(entry)}"
+                item.setToolTip(tooltip)
                 item.setData(THUMBNAIL_ROLE, str(entry.preview_current_path))
-                item.setData(STATE_ROLE, "error" if row.entry_id in self.controller.errors else
-                             "pending" if row.entry_id in self.controller.drafts or
-                             row.entry_id in self.controller.pending_splits else
-                             "review" if row.needs_attention else "ready")
+                item.setData(
+                    STATE_ROLE,
+                    "error"
+                    if row.entry_id in self.controller.errors or entry.recovery_required
+                    else "pending"
+                    if row.entry_id in self.controller.drafts
+                    or row.entry_id in self.controller.pending_splits
+                    else "review"
+                    if row.needs_attention
+                    else "ready",
+                )
                 self.pages.addItem(item)
                 item.setSelected(row.entry_id in self._selected_ids)
+            first_available = self.pages.item(0)
+            if shown_missing:
+                positions = [self._page_numbers[row.document_index] for row in rows]
+                for offset, page in enumerate(shown_missing):
+                    item = QListWidgetItem(
+                        f"{page.position:03d}  {page.name}\nUnavailable · {page.reason}"
+                    )
+                    item.setToolTip(item.text())
+                    item.setFlags(Qt.ItemFlag.NoItemFlags)
+                    item.setData(STATE_ROLE, "error")
+                    self.pages.insertItem(bisect_left(positions, page.position) + offset, item)
             self._loading = False
             self._row_signature = signature
             visible_ids = {row.entry_id for row in rows}
-            self._selected_ids = [identity for identity in self._selected_ids if identity in visible_ids]
+            self._selected_ids = [
+                identity for identity in self._selected_ids if identity in visible_ids
+            ]
             if not self._selected_ids and rows:
-                self.pages.item(0).setSelected(True)
+                first_available.setSelected(True)
             else:
+                if self.controller.selected_ids != self._selected_ids:
+                    self.controller.select_pages(self._selected_ids)
                 self._build_stage_controls()
                 self._request_preview()
+                QTimer.singleShot(0, self, self._show_selected_page)
         count = len(self.controller.session)
-        self.page_count.setText(f"{count} pages · {len(rows)} shown")
+        shown = len(rows) + len(shown_missing)
+        self.rail_title.setText(
+            f"Pages ({total})" if shown == total else f"Pages ({shown} of {total})"
+        )
+        self.page_count.setText(f"{problem_count} problem" + ("" if problem_count == 1 else "s"))
         self.recovery_banner.setVisible(bool(self.controller.legacy_recovery))
-        self.center_stack.setCurrentIndex(1 if count else 0)
+        unavailable = len(missing)
+        self.page_recovery_banner.setVisible(bool(unavailable))
+        self.page_recovery_banner.setText(
+            f"Review document recovery · {unavailable} unavailable of {count + unavailable} pages"
+        )
+        if not count and self._correcting:
+            self._set_stage("result", correcting=False)
+        self._update_workspace_layout()
         self._update_export_state()
         self._update_batch_controls()
-        self.cancel_button.setEnabled(self.controller.busy)
+        self.cancel_button.setVisible(self.controller.busy)
 
     def _poll(self):
         events = self.controller.poll()
         for event in events:
             if event.message:
                 self._set_status(event.message)
+            if event.job_id and event.kind in {"completed", "error", "stale", "cancelled"}:
+                error = None if event.kind == "completed" else event.message
+                automatic = event.job_id in self._automatic_imports
+                book = event.job_id in self._book_imports
+                self._automatic_imports.discard(event.job_id)
+                self._book_imports.discard(event.job_id)
+                if self.capture.finish_delivery(event.job_id, error) and error is None:
+                    self._capture_automatic = None
+                    if self._retake_id:
+                        self._safe(lambda: self._finish_retake(self._retake_id, automatic=True))
+                # Only this acquisition's published pages belong to its original mode.
+                if error is None and event.result:
+                    if book:
+                        self._safe(lambda: self.controller.process_pages(event.result, book=True))
+                    elif automatic:
+                        self._process_pages(event.result, automatic=True)
         if events:
             self._refresh_document()
             self._update_stage_state()
@@ -560,10 +1219,14 @@ class UniScanWindow(QMainWindow):
                 continue
             if error:
                 self._set_status(f"Preview failed: {error}")
-                self.preview_note.setText("Preview could not be updated. Previous image is retained.")
+                self.preview_note.setText(
+                    "Preview could not be updated. Previous image is retained."
+                )
                 self.preview_retry.show()
                 continue
             for name, pixels in (("before", before), ("after", after)):
+                if pixels is None:
+                    continue
                 canvas = getattr(self, name)
                 same = self._canvas_keys[name] == self._preview_target
                 canvas.set_image(pixels, preserve_view=same)
@@ -574,14 +1237,9 @@ class UniScanWindow(QMainWindow):
             self.preview_note.setText("")
             self.preview_retry.hide()
             self._load_canvas_geometry()
-        current_ids = {entry.entry_id for entry in self.controller.session.entries}
-        new_ids = current_ids - self._known_ids
-        self._known_ids = current_ids
-        if new_ids and self.automatic_new.isChecked():
-            self._safe(lambda: self.controller.process_pages(tuple(new_ids), automatic=True))
         self._update_export_state()
         self._update_batch_controls()
-        self.cancel_button.setEnabled(self.controller.busy)
+        self.cancel_button.setVisible(self.controller.busy)
 
     def _remember_views(self):
         for name, context in self._canvas_keys.items():
@@ -615,16 +1273,29 @@ class UniScanWindow(QMainWindow):
             self.after.clear()
             self._canvas_keys = {"before": None, "after": None}
             self._preview_target = None
-            self.preview_note.setText("Use Batch actions to process the selection or copy stage settings."
-                                      if len(self._selected_ids) > 1 else "")
+            self.preview_note.setText(
+                "Use Batch actions to process the selection or copy stage settings."
+                if len(self._selected_ids) > 1
+                else ""
+            )
             self.preview_retry.hide()
-            self.page_title.setText(f"{len(self._selected_ids)} pages selected" if len(self._selected_ids) > 1
-                                    else "Select one page to inspect or correct")
+            self.page_title.setText(
+                f"{len(self._selected_ids)} pages selected"
+                if len(self._selected_ids) > 1
+                else "Select one page to inspect or correct"
+            )
             return
-        self.page_title.setText(f"Page {self.workspace.index_for_id(entry.entry_id) + 1} · {entry.name}")
+        self.page_title.setText(
+            f"Page {self._page_numbers[self.workspace.index_for_id(entry.entry_id)]} · {entry.name}"
+        )
         stage, mode = self.active_stage, self.view_mode.currentText()
+        self.compare.setChecked(mode == "Compare")
         try:
-            target = (entry.entry_id, stage, tuple(self.controller.stage_source_identity(entry.entry_id)))
+            target = (
+                entry.entry_id,
+                stage,
+                tuple(self.controller.stage_source_identity(entry.entry_id)),
+            )
         except OSError as exc:
             self.before.clear()
             self.after.clear()
@@ -640,45 +1311,106 @@ class UniScanWindow(QMainWindow):
         self._preview_target = target
         self.preview_note.setText("Updating preview…")
         self.preview_retry.hide()
-        requests = stage_preview_requests(self._recipe(entry), stage)
-        # Geometry tools edit source coordinates; the comparison remains processed output.
-        source_path = entry.original_path
-        editing = stage in {"boundary", "dewarp", "spread"} or (stage == "lighting" and self._region_editing)
-        self.before.setVisible(mode != "Stage output" or editing)
-        self.after.setVisible(mode != "Stage input")
+        # A saved result is the actual export image, including pages without a recipe.
+        # Result input is always the source, never a replay of the full pipeline.
+        draft = None
+        if stage == "result" and (
+            entry.recovery_required or entry.entry_id in self.controller.drafts
+        ):
+            draft = self._recipe(entry)
+        original_path, current_path = entry.original_path, entry.current_path
+        requests = None if stage == "result" else stage_preview_requests(self._recipe(entry), stage)
+        editing = stage in {"boundary", "dewarp", "spread"} or (
+            stage == "lighting" and self._region_editing
+        )
+        show_input = mode != "Stage output" or editing
+        show_output = mode != "Stage input"
+        left, right = "Stage input", "Stage output"
+        if stage == "result":
+            left = "Original"
+            right = "Draft result" if draft is not None else "Result"
+        for canvas, caption, title, visible in (
+            (self.before, self.before_caption, left, show_input),
+            (self.after, self.after_caption, right, show_output),
+        ):
+            canvas.parentWidget().setVisible(visible)
+            canvas.setVisible(visible)
+            canvas.setAccessibleName(title)
+            caption.setText(title)
+            caption.setVisible(show_input and show_output)
         if self.before.image_size != (0, 0):
             self._load_canvas_geometry()
+
+        def read(path):
+            pixels = imread_unicode(path)
+            if pixels is None:
+                raise OSError(f"Cannot read preview image: {path}")
+            return pixels
 
         def worker():
             try:
                 if cancelled.is_set():
                     return generation, None, None, "Preview cancelled"
-                source = imread_unicode(source_path)
-                before = process_document_page(
-                    source, replace(requests.input, cancel_cb=cancelled.is_set)).image
-                after = process_document_page(
-                    source, replace(requests.output, cancel_cb=cancelled.is_set)).image
+                if stage == "result" and draft is None:
+                    before = read(original_path) if show_input else None
+                    after = read(current_path) if show_output and not cancelled.is_set() else None
+                    return generation, before, after, None
+                source = read(original_path)
+
+                def render(request):
+                    pixels = process_document_page(
+                        source,
+                        replace(
+                            request,
+                            cancel_cb=cancelled.is_set,
+                            docshadow_gain=self.controller.docshadow_gain,
+                        ),
+                    ).image
+                    if pixels.ndim == 2 or pixels.shape[2] == 1:
+                        return cv2.cvtColor(pixels, cv2.COLOR_GRAY2BGR)
+                    return pixels
+
+                if stage == "result":
+                    before = source if show_input else None
+                    after = render(draft) if show_output else None
+                    return generation, before, after, None
+
+                before = render(requests.input) if show_input else None
+                after = None
+                if show_output:
+                    after = (
+                        before
+                        if show_input and requests.input == requests.output
+                        else render(requests.output)
+                    )
                 return generation, before, after, None
             except Exception as exc:
                 return generation, None, None, str(exc)
 
         future = self._preview_executor.submit(worker)
-        future.add_done_callback(lambda job: self._preview_results.put(job.result()) if not job.cancelled() else None)
+        future.add_done_callback(
+            lambda job: self._preview_results.put(job.result()) if not job.cancelled() else None
+        )
 
     def _load_canvas_geometry(self):
         entry = self._entry()
-        if entry is None:
+        if entry is None or self.before.image_size == (0, 0):
             return
         request = self._recipe(entry)
         stage = self.active_stage
-        self.before.set_mode("corners" if stage == "boundary" else "waves" if stage == "dewarp" else "view")
-        corners = request.perspective_points
+        self.before.set_mode(
+            "corners" if stage == "boundary" else "waves" if stage == "dewarp" else "view"
+        )
+        outline = stage == "result" and self.view_mode.currentText() == "Compare"
+        corners = request.perspective_points if stage == "boundary" or outline else None
         if corners is not None:
             width, height = self.before.image_size
             corners = tuple((x / max(1, width - 1), y / max(1, height - 1)) for x, y in corners)
         self.before.set_geometry(
-            corners=corners if stage == "boundary" else None,
-            curves=request.dewarp_model.control_curves if request.dewarp_model else None)
+            corners=corners,
+            curves=request.dewarp_model.control_curves if request.dewarp_model else None,
+            outline=outline,
+        )
         self.before.set_split_ratio(self.split_ratio.value() / 100 if stage == "spread" else None)
         if stage == "lighting" and self._region_editing:
             self.before.set_mode("region")
@@ -695,9 +1427,17 @@ class UniScanWindow(QMainWindow):
         self._clear_form(self.stage_advanced_form)
         stage = self.active_stage
         self.stage_title.setText(STAGE_TITLES[self.stages.currentIndex()])
+        # Give the two boundary decisions priority over recalculation and resets.
+        self.inspector_layout.removeWidget(self.stage_controls)
+        anchor = self.scope if stage == "boundary" else self.retry
+        self.inspector_layout.insertWidget(
+            self.inspector_layout.indexOf(anchor), self.stage_controls
+        )
         entry = self._entry()
         request = self._recipe(entry) if entry else PageProcessingRequest()
-        self.stage_controls.setEnabled(entry is not None or (stage == "result" and bool(self._selected_ids)))
+        self.stage_controls.setEnabled(
+            entry is not None or (stage == "result" and bool(self._selected_ids))
+        )
         self.stage_controls.setVisible(entry is not None)
         self.auto_button.setEnabled(entry is not None and stage not in {"spread", "result"})
         self.off_button.setEnabled(entry is not None and stage not in {"spread", "result"})
@@ -714,12 +1454,15 @@ class UniScanWindow(QMainWindow):
             if text in {"Process selected pages", "Create two pages"}:
                 button.setProperty("primary", True)
             button.clicked.connect(callback)
-            button.setEnabled(bool(self._selected_ids) if text == "Process selected pages" else entry is not None)
+            button.setEnabled(
+                bool(self._selected_ids) if text == "Process selected pages" else entry is not None
+            )
             self.stage_form.addRow(button)
             return button
 
         def choice(label, value, options, callback, *, advanced=False):
             combo = QComboBox()
+            combo.setAccessibleName(label)
             for title, key in options:
                 combo.addItem(title, key)
             combo.setCurrentIndex(max(0, combo.findData(value)))
@@ -729,6 +1472,7 @@ class UniScanWindow(QMainWindow):
 
         def number(label, value, low, high, step, callback):
             spin = QDoubleSpinBox()
+            spin.setAccessibleName(label)
             spin.setKeyboardTracking(False)
             spin.setRange(low, high)
             spin.setSingleStep(step)
@@ -739,125 +1483,284 @@ class UniScanWindow(QMainWindow):
 
         if stage == "boundary":
             self.stage_form.addRow(QLabel("Drag the four corners on the source image."))
-            action("Keep full source", lambda: self._change(perspective_points=None))
+            keep = action("Keep full source", self._keep_full_source)
+            if entry is not None and entry.entry_id in self.controller.pending_splits:
+                keep.setEnabled(False)
+                keep.setToolTip("Finish or discard the pending split first.")
         elif stage == "spread":
-            self.split_ratio = number("Split position (%)",
-                                     self.controller.pending_splits.get(entry.entry_id, .5) * 100 if entry else 50,
-                                     5, 95, 0.5, self._split_position_changed)
+            self.split_ratio = number(
+                "Split position (%)",
+                self.controller.pending_splits.get(entry.entry_id, 0.5) * 100 if entry else 50,
+                5,
+                95,
+                0.5,
+                self._split_position_changed,
+            )
             action("Create two pages", self._split)
         elif stage == "orientation":
-            choice("Orientation", request.orientation_method, [("Automatic", "auto"), ("Off", "none")],
-                   lambda value: self._change(orientation_method=value))
+            options = [("Automatic", "auto"), ("Off", "none")]
+            if request.orientation_method in {"90", "180", "270"}:
+                options.append(
+                    (f"{request.orientation_method}° clockwise", request.orientation_method)
+                )
+            choice(
+                "Orientation",
+                request.orientation_method,
+                options,
+                lambda value: self._change(orientation_method=value, manual_rotation_degrees=0),
+            )
+            self.stage_form.addRow(
+                "Manual rotation", QLabel(f"{request.manual_rotation_degrees}° clockwise")
+            )
             action("Rotate left", lambda: self._rotate(False))
             action("Rotate right", lambda: self._rotate(True))
         elif stage == "dewarp":
             self.stage_form.addRow(QLabel("Adjust the three curves on the source image."))
-            choice("Method", request.dewarp_method,
-                   [("Automatic", "auto"), ("UVDoc", "uvdoc"), ("Text lines", "textline"), ("Off", "none")],
-                   lambda value: self._change(dewarp_method=value), advanced=True)
+            choice(
+                "Method",
+                request.dewarp_method,
+                [
+                    ("Automatic", "auto"),
+                    ("UVDoc", "uvdoc"),
+                    ("Text lines", "textline"),
+                    ("Off", "none"),
+                ],
+                lambda value: self._change(dewarp_method=value),
+                advanced=True,
+            )
         elif stage == "deskew":
-            number("Angle (degrees)", request.deskew_angle_degrees or 0, -20, 20, 0.1,
-                   lambda value: self._change(deskew_method="manual", deskew_angle_degrees=value))
-            choice("Method", request.deskew_method,
-                   [("Automatic", "hybrid"), ("Hough lines", "hough"), ("Off", "none")],
-                   lambda value: self._change(deskew_method=value), advanced=True)
+            number(
+                "Angle (degrees)",
+                request.deskew_angle_degrees or 0,
+                -20,
+                20,
+                0.1,
+                lambda value: self._change(deskew_method="manual", deskew_angle_degrees=value),
+            )
+            choice(
+                "Method",
+                request.deskew_method,
+                [("Automatic", "hybrid"), ("Hough lines", "hough"), ("Off", "none")],
+                lambda value: self._change(deskew_method=value),
+                advanced=True,
+            )
         elif stage == "lighting":
-            number("Correction strength", request.shadow_strength, 0, 1, 0.05,
-                   lambda value: self._change(shadow_strength=value))
+            number(
+                "Correction strength",
+                request.shadow_strength,
+                0,
+                1,
+                0.05,
+                lambda value: self._change(shadow_strength=value),
+            )
             action("Protect an area", self._protect_region)
             action("Clear protected area", lambda: self._change(shadow_protected_region=None))
-            choice("Method", request.shadow_method,
-                   [("Automatic", "auto"), ("Classical", "classical"), ("DocShadow", "docshadow"), ("Off", "none")],
-                   lambda value: self._change(shadow_method=value), advanced=True)
+            choice(
+                "Method",
+                request.shadow_method,
+                [
+                    ("Automatic", "auto"),
+                    ("Classical", "classical"),
+                    ("DocShadow", "docshadow"),
+                    ("Off", "none"),
+                ],
+                lambda value: self._change(shadow_method=value),
+                advanced=True,
+            )
         elif stage == "cleanup":
-            choice("Output", request.postprocess_name,
-                   [("Original color", "None"), ("Sharpen", "Sharpen"),
-                    ("Grayscale", "Grayscale"), ("Black and white", "Black and White")],
-                   lambda value: self._change(postprocess_name=value))
+            choice(
+                "Output",
+                request.postprocess_name,
+                [*_OUTPUT_STYLES, ("Grayscale", "Grayscale"), ("Sharpen", "Sharpen")],
+                lambda value: self._change(postprocess_name=value),
+            )
             settings = request.preprocess_settings or PreprocessSettings()
-            number("Contrast", settings.contrast, 0.5, 2.5, 0.05,
-                   lambda value: self._change_preprocess(contrast=value))
-            number("Brightness", settings.brightness, -80, 80, 1,
-                   lambda value: self._change_preprocess(brightness=int(value)))
-            number("Denoise", settings.denoise, 0, 15, 1,
-                   lambda value: self._change_preprocess(denoise=int(value)))
-            choice("Binarization", settings.binarization_method,
-                   [("None", "none"), ("Otsu", "otsu"), ("Sauvola", "sauvola"), ("Wolf", "wolf")],
-                   lambda value: self._change_preprocess(binarization_method=value), advanced=True)
-            choice("Despeckle", settings.despeckle_strength,
-                   [("None", "none"), ("Light", "light"), ("Medium", "medium"), ("Strong", "strong")],
-                   lambda value: self._change_preprocess(despeckle_strength=value), advanced=True)
+            number(
+                "Contrast",
+                settings.contrast,
+                0.5,
+                2.5,
+                0.05,
+                lambda value: self._change_preprocess(contrast=value),
+            )
+            number(
+                "Brightness",
+                settings.brightness,
+                -80,
+                80,
+                1,
+                lambda value: self._change_preprocess(brightness=int(value)),
+            )
+            number(
+                "Denoise",
+                settings.denoise,
+                0,
+                15,
+                1,
+                lambda value: self._change_preprocess(denoise=int(value)),
+            )
+            binarization = settings.binarization_method
+            if settings.apply_threshold and binarization == BINARIZATION_NONE:
+                binarization = BINARIZATION_FIXED
+            choice(
+                "Binarization",
+                binarization,
+                [
+                    ("None", BINARIZATION_NONE),
+                    ("Fixed", BINARIZATION_FIXED),
+                    ("Otsu", "otsu"),
+                    ("Sauvola", "sauvola"),
+                    ("Wolf", "wolf"),
+                ],
+                lambda value: self._change_preprocess(
+                    binarization_method=value, apply_threshold=False
+                ),
+                advanced=True,
+            )
+            choice(
+                "Despeckle",
+                settings.despeckle_strength,
+                [
+                    ("None", DESPECKLE_NONE),
+                    ("Light", DESPECKLE_CONSERVATIVE),
+                    ("Medium", DESPECKLE_NORMAL),
+                    ("Strong", DESPECKLE_STRONG),
+                ],
+                lambda value: self._change_preprocess(despeckle_strength=value),
+                advanced=True,
+            )
         elif stage == "layout":
-            choice("Paper", request.page_layout,
-                   [("Keep source", "none"), ("A4", "a4"), ("Letter", "letter")],
-                   lambda value: self._change(page_layout=value))
-            number("Margins (mm)", request.page_margin_mm, 0, 40, 1,
-                   lambda value: self._change(page_margin_mm=value))
-            number("Output DPI", request.page_dpi, 72, 1200, 25,
-                   lambda value: self._change(page_dpi=int(value)))
-            choice("Horizontal position", request.horizontal_alignment,
-                   [("Left", "left"), ("Center", "center"), ("Right", "right")],
-                   lambda value: self._change(horizontal_alignment=value), advanced=True)
-            choice("Vertical position", request.vertical_alignment,
-                   [("Top", "top"), ("Center", "center"), ("Bottom", "bottom")],
-                   lambda value: self._change(vertical_alignment=value), advanced=True)
+            choice(
+                "Paper",
+                request.page_layout,
+                [("Keep source", "none"), ("A4", "a4"), ("A5", "a5"), ("Letter", "letter")],
+                lambda value: self._change(page_layout=value),
+            )
+            number(
+                "Margins (mm)",
+                request.page_margin_mm,
+                0,
+                40,
+                1,
+                lambda value: self._change(page_margin_mm=value),
+            )
+            number(
+                "Output DPI",
+                request.page_dpi,
+                72,
+                1200,
+                25,
+                lambda value: self._change(page_dpi=int(value)),
+            )
+            choice(
+                "Horizontal position",
+                request.horizontal_alignment,
+                [("Left", "left"), ("Center", "center"), ("Right", "right")],
+                lambda value: self._change(horizontal_alignment=value),
+                advanced=True,
+            )
+            choice(
+                "Vertical position",
+                request.vertical_alignment,
+                [("Top", "top"), ("Center", "center"), ("Bottom", "bottom")],
+                lambda value: self._change(vertical_alignment=value),
+                advanced=True,
+            )
         else:
-            action("Process selected pages", self._process_automatically)
+            if not entry or not entry.recovery_required:
+                action("Process selected pages", self._process_automatically)
             action("Replace from file", self._replace_from_file)
             action("Retake with camera", self._retake)
-        # Persistent acquisition preference stays visible regardless of stage.
-        if not hasattr(self, "automatic_new"):
-            self.automatic_new = QCheckBox("Automatic processing")
-            self.automatic_new.setToolTip("Automatically process newly imported or captured pages")
-            self.automatic_new.setChecked(True)
-            self.acquisition_layout.insertWidget(3, self.automatic_new)
         self._loading = False
         for label in self.stage_controls.findChildren(QLabel):
             label.setWordWrap(True)
         self._update_stage_state()
         self._update_batch_controls()
+        self._update_workspace_layout()
 
     def _update_stage_state(self):
         entry = self._entry()
         failed = bool(entry and entry.entry_id in self.controller.errors)
         pending = bool(entry and entry.entry_id in self.controller.drafts)
+        review = bool(entry and self.active_stage == "result" and needs_attention(entry))
+        self.review_bar.setVisible(review)
+        if review:
+            self.review_note.setText(_review_note(entry))
+            boundary = not entry.recovery_required or entry.needs_review
+            self.edit_boundaries.setVisible(boundary)
+            self.keep_source.setVisible(boundary)
+            self.reprocess.setVisible(entry.recovery_required)
+            ready = (
+                not self.controller.busy and entry.entry_id not in self.controller.pending_splits
+            )
+            self.keep_source.setEnabled(ready)
+            self.reprocess.setEnabled(ready)
+        self._sync_output_style()
         self.retry.setText("Retry changes" if failed else "Apply pending changes")
         self.retry.setVisible(failed or (pending and not self.controller.busy))
-        self.discard.setVisible(bool(entry and (entry.entry_id in self.controller.drafts or
-                                               entry.entry_id in self.controller.pending_splits)))
+        self.discard.setVisible(
+            bool(
+                entry
+                and (
+                    entry.entry_id in self.controller.drafts
+                    or entry.entry_id in self.controller.pending_splits
+                )
+            )
+        )
         can_undo = bool(entry and self.controller.can_undo(entry.entry_id))
         self.undo_button.setEnabled(can_undo)
         self.undo_action.setEnabled(can_undo)
         self._update_export_state()
         if entry is None:
-            self.stage_state.setText(f"{len(self._selected_ids)} pages selected"
-                                     if len(self._selected_ids) > 1 else "Choose one page to inspect this stage")
+            self.stage_state.setText(
+                f"{len(self._selected_ids)} pages selected"
+                if len(self._selected_ids) > 1
+                else "Choose one page to inspect this stage"
+            )
             self.scope.hide()
             return
         self.scope.show()
         self.scope.setText("Edits affect the current page")
         summary = stage_status(
-            self.active_stage, self._recipe(entry),
+            self.active_stage,
+            self._recipe(entry),
             entry.committed_processing.diagnostics if entry.committed_processing else None,
-            crop_state=entry.crop_state, pending=entry.entry_id in self.controller.drafts,
-            error=self.controller.errors.get(entry.entry_id))
-        state_text = {"pending": "Changes pending" if pending else "Needs review",
-                      "applied": "Applied", "not needed": "No correction needed",
-                      "rejected": "Correction not applied", "edited": "Manually adjusted",
-                      "off": "Disabled", "error": "Needs attention"}[summary.status]
-        detail = {"crop_missing": "Set the page edges or keep the full image.",
-                  "crop_proposed": "Check the proposed page corners.",
-                  "disabled": "", "already_upright": "The page is already upright.",
-                  "no_shadow_detected": "No shadow was detected.",
-                  "angle_below_threshold": "The page is already straight."}.get(
-                      summary.detail, summary.detail.replace("_", " "))
+            crop_state=entry.crop_state,
+            pending=entry.entry_id in self.controller.drafts,
+            error=self.controller.errors.get(entry.entry_id),
+        )
+        state_text = {
+            "pending": "Changes pending" if pending else "Needs review",
+            "applied": "Applied",
+            "not needed": "No correction needed",
+            "rejected": "Correction not applied",
+            "edited": "Manually adjusted",
+            "off": "Disabled",
+            "error": "Needs attention",
+        }[summary.status]
+        detail = {
+            "crop_missing": "Set the page edges or keep the full image.",
+            "crop_proposed": "Check the proposed page corners.",
+            "full_source_confirmed": "Full source kept.",
+            "disabled": "",
+            "already_upright": "The page is already upright.",
+            "no_shadow_detected": "No shadow was detected.",
+            "angle_below_threshold": "The page is already straight.",
+        }.get(summary.detail, summary.detail.replace("_", " "))
+        if self.active_stage == "boundary" and needs_attention(entry) and not failed:
+            if not pending:
+                state_text = "Needs review"
+            detail = _review_note(entry)
         self.stage_state.setText(state_text + (f"\n{detail}" if detail else ""))
         if self.active_stage == "spread" and entry.entry_id in self.controller.pending_splits:
-            self.stage_state.setText("Split position saved. Create two pages or discard this change.")
+            self.stage_state.setText(
+                "Split position saved. Create two pages or discard this change."
+            )
 
     def _advanced_changed(self, checked):
         self.advanced.setVisible(checked)
         self.advanced_toggle.setText("Fewer options" if checked else "More options")
+        self._update_batch_controls()
 
     def _change(self, **fields):
         if self._loading:
@@ -866,7 +1769,10 @@ class UniScanWindow(QMainWindow):
         if entry is None:
             return
         request = replace(self._recipe(entry), **fields)
-        if self._safe(lambda: self.controller.set_stage_recipe(entry.entry_id, request)) is not False:
+        if (
+            self._safe(lambda: self.controller.set_stage_recipe(entry.entry_id, request))
+            is not False
+        ):
             self._edit_timer.start()
             self._update_stage_state()
             self._request_preview()
@@ -877,18 +1783,118 @@ class UniScanWindow(QMainWindow):
             settings = self._recipe(entry).preprocess_settings or PreprocessSettings()
             self._change(preprocess_settings=replace(settings, **fields))
 
+    def _keep_full_source(self):
+        entry = self._entry()
+        if entry is None or entry.entry_id in self.controller.pending_splits:
+            return
+        if self._safe(lambda: self.controller.keep_full_source(entry.entry_id)) is not False:
+            self._edit_timer.stop()
+            self._process_pages([entry.entry_id])
+            self._refresh_document()
+
+    def _sync_output_style(self):
+        if self.active_stage != "result" or not self._selected_ids:
+            return
+        selected = set(self._selected_ids)
+        styles = {
+            _output_style(self._recipe(page))
+            for page in self.controller.session.entries
+            if page.entry_id in selected
+        }
+        name = next(iter(styles)) if len(styles) == 1 else "Mixed styles"
+        # Manual-only modes and a mixed selection have no equivalent preset. Do not
+        # show Natural or write a recipe just because the user navigated to Result.
+        with QSignalBlocker(self.output_style):
+            self.output_style.setPlaceholderText(name)
+            self.output_style.setCurrentIndex(self.output_style.findData(name))
+        can_change = not self.controller.busy
+        split = bool(selected.intersection(self.controller.pending_splits))
+        self.output_style.setEnabled(can_change and not split)
+        scope = "this page" if len(selected) == 1 else f"{len(selected)} selected pages"
+        self.output_style.setToolTip(
+            "Finish or discard the pending split before changing appearance."
+            if split
+            else f"Change the appearance of {scope}. Book cleans binding marks and defaults to A5."
+        )
+        self.style_all.setEnabled(
+            can_change
+            and self.output_style.currentIndex() >= 0
+            and not self.controller.pending_splits
+        )
+        self.style_all.setToolTip(
+            "Finish or discard pending splits before applying a style to all pages."
+            if self.controller.pending_splits
+            else "Apply this appearance to every page, including pages hidden by the filter."
+        )
+
+    def _style_changed(self, index):
+        if index >= 0 and not self._loading:
+            self._apply_output_style(all_pages=False)
+
+    def _apply_output_style(self, *, all_pages):
+        name = self.output_style.currentData()
+        if not name or not self._selected_ids or self.active_stage != "result":
+            return
+        ids = self.workspace.targets(self._selected_ids, all_pages=all_pages)
+        if self.controller.busy or set(ids).intersection(self.controller.pending_splits):
+            self._sync_output_style()
+            return
+        if len(ids) > 1:
+            scope = (
+                f"all {len(ids)} available pages in this document"
+                if all_pages
+                else f"{len(ids)} selected pages"
+            )
+            text = f"Apply {self.output_style.currentText()} to {scope}?"
+            if all_pages:
+                hidden = len(ids) - len(self._visible_rows())
+                if hidden:
+                    text += f"\nThis includes {hidden} hidden by the current filter."
+            text += "\nEach page keeps its geometry, lighting and margins."
+            if name == "Book":
+                text += "\nBook cleans the binding and sets pages without a paper size to A5."
+            if name != "Black and White":
+                text += " Manual binarization will be turned off."
+            if (
+                QMessageBox.question(
+                    self,
+                    "Apply appearance",
+                    text,
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Cancel,
+                )
+                != QMessageBox.StandardButton.Yes
+                or self.controller.busy
+                or ids != self.workspace.targets(self._selected_ids, all_pages=all_pages)
+            ):
+                self._sync_output_style()
+                return
+        if self._safe(lambda: self.controller.set_output_style(ids, name)) is not False:
+            self._edit_timer.stop()
+            if self.view_mode.currentText() == "Stage input":
+                with QSignalBlocker(self.view_mode):
+                    self.view_mode.setCurrentText("Stage output")
+            self._process_pages(ids)
+            self._refresh_document()
+        self._sync_output_style()
+
     def _stage_intent(self, automatic):
         entry = self._entry()
         if entry is None:
             return
-        if automatic and QMessageBox.question(
-            self, "Reset stage settings",
-            f"Reset {self.stage_title.text()} for page {self.workspace.index_for_id(entry.entry_id) + 1}?\n"
-            "Manual settings for this stage will be removed. Other stages are kept.\n"
-            "You can undo this change during the current session.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        ) != QMessageBox.StandardButton.Yes:
+        if (
+            automatic
+            and QMessageBox.question(
+                self,
+                "Reset stage settings",
+                f"Reset {self.stage_title.text()} for page {self.workspace.index_for_id(entry.entry_id) + 1}?\n"
+                "Manual settings for this stage will be removed. Other stages are kept.\n"
+                "You can undo this change during the current session.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
             return
         self._edit_timer.stop()
         method = self.controller.reset_stage if automatic else self.controller.disable_stage
@@ -906,15 +1912,18 @@ class UniScanWindow(QMainWindow):
             return
         self._edit_timer.stop()
         if self._safe(lambda: self.controller.undo_edit(entry.entry_id)):
-            if (entry.entry_id in self.controller.drafts
-                    and entry.entry_id not in self.controller.pending_splits):
-                self._safe(lambda: self.controller.process_pages([entry.entry_id]))
+            draft = self.controller.drafts.get(entry.entry_id)
+            if draft is not None and entry.entry_id not in self.controller.pending_splits:
+                self._process_pages([entry.entry_id])
             self._build_stage_controls()
             self._request_preview()
 
+    def _process_pages(self, identities, *, automatic=False):
+        self._safe(lambda: self.controller.process_pages(identities, automatic=automatic))
+
     def _process_selected(self):
         if self._selected_ids:
-            self._safe(lambda: self.controller.process_pages(tuple(self._selected_ids)))
+            self._process_pages(tuple(self._selected_ids))
 
     def _discard_changes(self):
         self._edit_timer.stop()
@@ -922,15 +1931,135 @@ class UniScanWindow(QMainWindow):
         self._build_stage_controls()
         self._request_preview()
 
+    def _update_preserved_menu(self):
+        self.reopen_menu.clear()
+        preserved = self.controller.preserved_documents
+        self.reopen_menu.setEnabled(bool(preserved))
+        for key, name in reversed(preserved.items()):
+            action = self.reopen_menu.addAction(name.replace("&", "&&"))
+            action.triggered.connect(lambda _checked=False, key=key: self._reopen_document(key))
+
+    def _document_switch_ready(self):
+        if self.capture.has_pending_delivery or self.capture.service.snapshot().busy:
+            self._set_status(
+                "Finish the camera task or resolve the captured pages before switching documents."
+            )
+            return False
+        if self.controller.busy:
+            self._set_status("Wait for the current task or cancel it before switching documents.")
+            return False
+        return True
+
+    def _new_document(self):
+        self._choose_document(
+            "New document", "Preserve and start new", self.controller.new_document
+        )
+
+    def _reopen_document(self, key):
+        self._choose_document(
+            "Reopen preserved document",
+            "Preserve and reopen",
+            lambda: self.controller.reopen_document(key),
+        )
+
+    def _choose_document(self, title, action, switch):
+        if not self._document_switch_ready():
+            return
+        if self.controller.session.has_recoverable_state or self.controller.legacy_recovery:
+            dialog = QMessageBox(self)
+            dialog.setWindowTitle(title)
+            dialog.setText("Preserve the current document before switching?")
+            dialog.setInformativeText(
+                "Pages, pending edits and recovery records can be reopened "
+                "from File → Reopen preserved document."
+            )
+            proceed = dialog.addButton(action, QMessageBox.ButtonRole.AcceptRole)
+            cancel = dialog.addButton(QMessageBox.StandardButton.Cancel)
+            dialog.setDefaultButton(cancel)
+            dialog.exec()
+            if dialog.clickedButton() != proceed:
+                return
+        self._activate_document(switch)
+
+    def _activate_document(self, switch):
+        # A modal dialog can deliver timers, camera frames and controller results.
+        if not self._document_switch_ready() or self._safe(switch) is False:
+            return
+        self._edit_timer.stop()
+        self._preview_cancel.set()
+        self._preview_generation += 1
+        self._view_states.clear()
+        self._last_unavailable_problem = None
+        self._canvas_keys = {"before": None, "after": None}
+        self.before.clear()
+        self.after.clear()
+        self._row_signature = None
+        self._retake_id = None
+        self.tabs.setCurrentIndex(0)
+        self.capture.set_retake_target(None)
+        self.workspace = self.controller.workspace
+        self.filter.blockSignals(True)
+        self.filter.setCurrentIndex(0)
+        self.filter.blockSignals(False)
+        self._selected_ids = self.controller.selected_ids.copy()
+        self._automatic_imports.clear()
+        self._book_imports.clear()
+        self._capture_automatic = None
+        self._refresh_document()
+        self._set_stage("result", correcting=False)
+
+    def _review_page_recovery(self):
+        session = self.controller.session
+        missing = session.quarantined_pages
+        if not missing:
+            return
+        revision = self.controller.recovery_revision
+        available = len(session)
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Document recovery")
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText(f"{available} of {available + len(missing)} pages are available for export.")
+        dialog.setInformativeText(
+            "\n".join(f"Page {p.position} · {p.name} — {p.reason}" for p in missing)
+            + "\n\nRetry after repairing the files listed in Details. "
+            "A partial export omits the unavailable pages and keeps their recovery data."
+        )
+        dialog.setDetailedText(
+            f"Page metadata: {self.controller.autosave_path}\n"
+            + "\n".join(
+                f"Page {p.position} · {session.store.pages_dir / p.entry_id}" for p in missing
+            )
+        )
+        retry = dialog.addButton("Retry recovery", QMessageBox.ButtonRole.ActionRole)
+        allow = None
+        if available and not self.controller.partial_export_allowed:
+            allow = dialog.addButton(
+                f"Allow export of {available} available page(s)", QMessageBox.ButtonRole.AcceptRole
+            )
+            allow.setEnabled(not self.controller.busy)
+        cancel = dialog.addButton(QMessageBox.StandardButton.Close)
+        dialog.setDefaultButton(cancel)
+        dialog.exec()
+        if dialog.clickedButton() == retry:
+            self._activate_document(self.controller.retry_recovery)
+        elif allow is not None and dialog.clickedButton() == allow:
+            self._safe(lambda: self.controller.allow_partial_export(revision))
+            self._refresh_document()
+
     def _review_legacy_recovery(self):
         dialog = QMessageBox(self)
         dialog.setWindowTitle("Recovered edits need review")
         dialog.setText("Some previous edits could not be matched safely to their source pages.")
         dialog.setInformativeText(
             "Export is paused. Review the details before discarding these unverified edits. "
-            f"The original recovery file will remain at {self.controller.legacy_drafts_path}.")
-        dialog.setDetailedText(json.dumps(self.controller.legacy_recovery, ensure_ascii=False, indent=2))
-        dialog.setStandardButtons(QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel)
+            f"The original recovery file will remain at {self.controller.legacy_drafts_path}."
+        )
+        dialog.setDetailedText(
+            json.dumps(self.controller.legacy_recovery, ensure_ascii=False, indent=2)
+        )
+        dialog.setStandardButtons(
+            QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel
+        )
         dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
         if dialog.exec() == QMessageBox.StandardButton.Discard:
             self._safe(self.controller.discard_legacy_recovery)
@@ -938,26 +2067,37 @@ class UniScanWindow(QMainWindow):
 
     def _split_position_changed(self, value):
         if not self._loading and self._entry() is not None:
-            self._safe(lambda: self.controller.set_split_position(self._entry().entry_id, value / 100))
+            self._safe(
+                lambda: self.controller.set_split_position(self._entry().entry_id, value / 100)
+            )
             self.before.set_split_ratio(value / 100)
             self._update_stage_state()
 
     def _process_automatically(self):
         if self._selected_ids and not self.controller.busy:
-            self._safe(lambda: self.controller.process_pages(tuple(self._selected_ids), automatic=True))
+            self._process_pages(tuple(self._selected_ids), automatic=True)
 
     def _corners_changed(self, points):
         if self.active_stage == "boundary":
             width, height = self.before.image_size
-            self._change(perspective_points=tuple((x * (width - 1), y * (height - 1))
-                                                  for x, y in points))
+            self._change(
+                perspective_points=tuple((x * (width - 1), y * (height - 1)) for x, y in points),
+                full_source_confirmed=False,
+            )
 
     def _curves_changed(self, curves):
         if self.active_stage != "dewarp":
             return
-        model = curves if isinstance(curves, DewarpModel) else DewarpModel(
-            method="textline", source="user", control_points=curves["control_points"],
-            control_curves=curves["control_curves"])
+        model = (
+            curves
+            if isinstance(curves, DewarpModel)
+            else DewarpModel(
+                method="textline",
+                source="user",
+                control_points=curves["control_points"],
+                control_curves=curves["control_curves"],
+            )
+        )
         self._change(dewarp_method="textline", dewarp_model=model)
 
     def _region_changed(self, region):
@@ -985,14 +2125,22 @@ class UniScanWindow(QMainWindow):
             self.batch_source.blockSignals(False)
             self._batch_signature = signature
         self.batch_process.setText(f"Process selected pages ({len(self._selected_ids)})")
-        self.batch_process.setToolTip("Process each selected page using its own saved settings; manual corrections are kept")
+        self.batch_process.setToolTip(
+            "Process each selected page using its own saved settings; manual corrections are kept"
+        )
         self.batch_process.setEnabled(bool(self._selected_ids) and not self.controller.busy)
         self._update_batch_summary()
-        self.batch_panel.setVisible(bool(entries))
+        self.process_selection.setEnabled(not self.controller.busy)
+        self.batch_panel.setVisible(
+            self._correcting and (len(self._selected_ids) > 1 or self.advanced_toggle.isChecked())
+        )
+        self.batch_process.setVisible(len(self._selected_ids) > 1)
 
     def _batch_targets(self):
         source_id = self.batch_source.currentData()
-        ids = self.workspace.targets(self._selected_ids, all_pages=self.batch_scope.currentIndex() == 1)
+        ids = self.workspace.targets(
+            self._selected_ids, all_pages=self.batch_scope.currentIndex() == 1
+        )
         return tuple(identity for identity in ids if identity != source_id)
 
     def _update_batch_summary(self, *_args):
@@ -1001,18 +2149,25 @@ class UniScanWindow(QMainWindow):
         reusable = self.active_stage not in {"boundary", "spread", "result"}
         source_id = self.batch_source.currentData()
         targets = self._batch_targets()
-        visible = {row.entry_id for row in self.workspace.rows(error_ids=self.controller.errors)}
+        visible = {row.entry_id for row in self._visible_rows()}
         hidden = sum(identity not in visible for identity in targets)
         source_index = self.workspace.index_for_id(source_id) if source_id else None
         self.batch_summary.setText(
             f"Copy {self.stage_title.text()} from page {source_index + 1} to {len(targets)} page(s)."
             + (f" {hidden} target page(s) are hidden by the filter." if hidden else "")
             + " Only this stage's settings are replaced."
-            if reusable and source_index is not None else
-            "Choose a reusable stage. Boundaries, splitting and Result are not copied."
+            if reusable and source_index is not None
+            else "Choose a reusable stage. Boundaries, splitting and Result are not copied."
         )
-        self.batch_copy.setEnabled(bool(source_id and targets and reusable) and not self.controller.busy)
-        for widget in (self.batch_source_label, self.batch_source, self.batch_scope, self.batch_copy):
+        self.batch_copy.setEnabled(
+            bool(source_id and targets and reusable) and not self.controller.busy
+        )
+        for widget in (
+            self.batch_source_label,
+            self.batch_source,
+            self.batch_scope,
+            self.batch_copy,
+        ):
             widget.setVisible(reusable)
         self.batch_source.setEnabled(reusable and not self.controller.busy)
         self.batch_scope.setEnabled(not self.controller.busy)
@@ -1020,43 +2175,66 @@ class UniScanWindow(QMainWindow):
 
     def _copy_stage(self):
         from uniscan.application.stage_workflow import override_stage_request
+
         source_id = self.batch_source.currentData()
-        entry = next((page for page in self.controller.session.entries if page.entry_id == source_id), None)
+        entry = next(
+            (page for page in self.controller.session.entries if page.entry_id == source_id), None
+        )
         if entry is None or self.active_stage in {"boundary", "spread", "result"}:
             self._set_status("Choose a reusable stage and its source page")
             return
         ids = self._batch_targets()
         if not ids or self.controller.busy:
             return
-        if QMessageBox.question(
-            self, "Copy stage settings", self.batch_summary.text() + "\nContinue?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        ) != QMessageBox.StandardButton.Yes:
+        if (
+            QMessageBox.question(
+                self,
+                "Copy stage settings",
+                self.batch_summary.text() + "\nContinue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
             return
         self._edit_timer.stop()
         source = self._recipe(entry)
         for page in self.controller.session.entries:
             if page.entry_id in ids:
-                if self._safe(lambda page=page: self.controller.set_stage_recipe(
-                    page.entry_id, override_stage_request(self._recipe(page), source, self.active_stage))) is False:
+                if (
+                    self._safe(
+                        lambda page=page: self.controller.set_stage_recipe(
+                            page.entry_id,
+                            override_stage_request(self._recipe(page), source, self.active_stage),
+                        )
+                    )
+                    is False
+                ):
                     self._refresh_document()
                     return
-        self._safe(lambda: self.controller.process_pages(ids))
+        self._process_pages(ids)
         self._refresh_document()
 
     def _update_export_state(self):
         blockers = self.controller.export_blockers()
         enabled = self.controller.can_export
-        signature = blockers, tuple(page.entry_id for page in self.controller.session.entries), enabled
+        signature = (
+            blockers,
+            tuple(page.entry_id for page in self.controller.session.entries),
+            enabled,
+        )
         if getattr(self, "_export_signature", None) == signature:
             return
         self._export_signature = signature
         self.export_action.setEnabled(enabled)
         self.export_images_action.setEnabled(enabled)
         identities = {issue.entry_id for issue in blockers if issue.entry_id is not None}
-        if enabled:
+        if enabled and self.controller.partial_export_allowed:
+            text = f"Partial export · {len(self.controller.session)} available page(s)"
+        elif enabled:
             text = "Ready to export"
+        elif not self.controller.session.entries and self.controller.session.has_quarantined_pages:
+            text = "Export paused: all pages are unavailable"
         elif not self.controller.session.entries:
             text = "Add pages before exporting"
         else:
@@ -1064,27 +2242,33 @@ class UniScanWindow(QMainWindow):
             if self.controller.busy:
                 parts.append("Task running")
             if identities:
-                parts.append(f"{len(identities)} page(s) need changes resolved")
+                count = len(identities)
+                parts.append(f"{count} page" + ("" if count == 1 else "s"))
             if self.controller.legacy_recovery:
                 parts.append("Recovered edits need review")
             text = "Export paused: " + (" · ".join(parts) or "Document unavailable")
         self.export_status.setText(text)
-        self.export_review.setVisible(bool(blockers) and bool(self.controller.session.entries))
-        indices = {page.entry_id: index + 1 for index, page in enumerate(self.controller.session.entries)}
+        self.export_review.setVisible(
+            bool(blockers) and self.controller.session.has_recoverable_state
+        )
+        indices = {
+            page.entry_id: position
+            for page, position in zip(self.controller.session.entries, self._page_numbers)
+        }
         details = "\n".join(
-            f"Page {indices[issue.entry_id]}: {issue.message}"
-            if issue.entry_id in indices else issue.message for issue in blockers
+            self._export_issue_text(issue, indices.get(issue.entry_id)) for issue in blockers
         )
         self.export_status.setToolTip(details)
         self.export_action.setToolTip(text + ("\n" + details if details else ""))
         self.export_images_action.setToolTip(self.export_action.toolTip())
 
-    def _export_issue_text(self, issue):
-        if issue.entry_id is not None:
+    def _export_issue_text(self, issue, page_number=None):
+        message = _RECOVERY_NOTE if issue.code == "unverified_result" else issue.message
+        if page_number is None and issue.entry_id is not None:
             index = self.workspace.index_for_id(issue.entry_id)
             if index is not None:
-                return f"Page {index + 1}: {issue.message}"
-        return issue.message
+                page_number = self._page_numbers[index]
+        return f"Page {page_number}: {message}" if page_number is not None else message
 
     def _show_export_issues(self):
         blockers = self.controller.export_blockers()
@@ -1094,11 +2278,14 @@ class UniScanWindow(QMainWindow):
         dialog.setWindowTitle("Resolve export issues")
         dialog.resize(560, 360)
         layout = QVBoxLayout(dialog)
-        help_text = QLabel("Open an affected page to apply, retry or discard its pending changes. "
-                           "For running tasks, wait or use Cancel task in the workspace.")
+        help_text = QLabel(
+            "Open an affected page to apply, retry or discard its pending changes. "
+            "For running tasks, wait or use Cancel task in the workspace."
+        )
         help_text.setWordWrap(True)
         layout.addWidget(help_text)
         issues = QListWidget()
+        issues.setAccessibleName("Export issues")
         for issue in blockers:
             item = QListWidgetItem(self._export_issue_text(issue))
             item.setData(Qt.ItemDataRole.UserRole, issue)
@@ -1128,6 +2315,9 @@ class UniScanWindow(QMainWindow):
         dialog.exec()
 
     def _focus_export_issue(self, issue):
+        if issue.code == "quarantined":
+            self._review_page_recovery()
+            return True
         if issue.code.startswith("legacy") and self.controller.legacy_recovery:
             self._review_legacy_recovery()
             return True
@@ -1135,62 +2325,74 @@ class UniScanWindow(QMainWindow):
             return False
         if not any(page.entry_id == issue.entry_id for page in self.controller.session.entries):
             return False
+        stage = "spread" if issue.entry_id in self.controller.pending_splits else "result"
+        self._open_page_stage(issue.entry_id, stage)
+        return True
+
+    def _open_page_stage(self, identity, stage):
+        self._last_unavailable_problem = None
         self._flush_edits()
         self.tabs.setCurrentIndex(0)
-        self.filter.setCurrentIndex(0)
+        if all(row.entry_id != identity for row in self._visible_rows()):
+            self.filter.setCurrentIndex(0)
         self._loading = True
         self.pages.clearSelection()
         for row in range(self.pages.count()):
             item = self.pages.item(row)
-            if item.data(Qt.ItemDataRole.UserRole) == issue.entry_id:
+            if item.data(Qt.ItemDataRole.UserRole) == identity:
                 item.setSelected(True)
                 self.pages.setCurrentItem(item)
                 self.pages.scrollToItem(item)
+                break
         self._loading = False
-        self._selected_ids = [issue.entry_id]
+        self._selected_ids = [identity]
         self.controller.select_pages(self._selected_ids)
-        self._region_editing = False
-        stage = "spread" if issue.entry_id in self.controller.pending_splits else "result"
-        self.stages.blockSignals(True)
-        self.stages.setCurrentIndex(next(i for i, definition in enumerate(STAGES) if definition.key == stage))
-        self.stages.blockSignals(False)
-        self.controller.active_stage = stage
-        self._build_stage_controls()
-        self._request_preview()
-        return True
+        self.rail_toggle.setChecked(False)
+        self._set_stage(stage, correcting=True)
+        self.stages.setFocus()
 
     def _split(self):
         entry = self._entry()
         if entry is None:
             return
-        self._safe(lambda: self.controller.split_page(
-            entry.entry_id, self.split_ratio.value() / 100))
+        automatic = self.automatic_new.isChecked()
+        job = self._safe(
+            lambda: self.controller.split_page(entry.entry_id, self.split_ratio.value() / 100)
+        )
+        if automatic and job:
+            self._automatic_imports.add(job)
         self._refresh_document()
 
     def _rotate(self, clockwise):
         entry = self._entry()
-        if entry:
-            rotated = cv2.rotate(entry.original_image, cv2.ROTATE_90_CLOCKWISE if clockwise
-                                 else cv2.ROTATE_90_COUNTERCLOCKWISE)
-            self._safe(lambda: self.controller.replace_source(entry.entry_id, rotated))
-            self._safe(lambda: self.controller.process_pages([entry.entry_id]))
-            self._refresh_document()
+        if entry is None:
+            return
+        turn = self._recipe(entry).manual_rotation_degrees + (90 if clockwise else -90)
+        self._change(manual_rotation_degrees=turn % 360)
+        self._build_stage_controls()
 
     def _replace_from_file(self):
         from uniscan.io.loaders import imread_unicode
+
         entry = self._entry()
         if entry is None:
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Replace page", "", "Images (*.png *.jpg *.jpeg *.tif *.tiff *.bmp *.webp)")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Replace page", "", "Images (*.png *.jpg *.jpeg *.tif *.tiff *.bmp *.webp)"
+        )
         if path:
-            self._safe(lambda: self.controller.replace_source(entry.entry_id, imread_unicode(Path(path))))
-            self._safe(lambda: self.controller.process_pages([entry.entry_id]))
+            self._safe(
+                lambda: self.controller.replace_source(entry.entry_id, imread_unicode(Path(path)))
+            )
+            self._process_pages([entry.entry_id])
             self._refresh_document()
 
     def _retake(self):
         if self.capture.has_pending_delivery:
             self.tabs.setCurrentIndex(1)
-            self._set_status("Retry adding or discard the captured frame before choosing another page to replace.")
+            self._set_status(
+                "Retry adding or discard the captured frame before choosing another page to replace."
+            )
             return
         entry = self._entry()
         if entry:
@@ -1206,10 +2408,17 @@ class UniScanWindow(QMainWindow):
     def _delete(self):
         if self._retake_id in self._selected_ids and self.capture.has_pending_delivery:
             self.tabs.setCurrentIndex(1)
-            self._set_status("Retry adding or discard the captured frame before deleting its target page.")
+            self._set_status(
+                "Retry adding or discard the captured frame before deleting its target page."
+            )
             return
         if self._selected_ids:
-            if QMessageBox.question(self, "Delete pages", f"Remove {len(self._selected_ids)} selected pages?") == QMessageBox.StandardButton.Yes:
+            if (
+                QMessageBox.question(
+                    self, "Delete pages", f"Remove {len(self._selected_ids)} selected pages?"
+                )
+                == QMessageBox.StandardButton.Yes
+            ):
                 self._edit_timer.stop()
                 self._safe(lambda: self.controller.delete_pages(self._selected_ids))
                 self._refresh_document()
@@ -1226,15 +2435,73 @@ class UniScanWindow(QMainWindow):
             self._refresh_document()
 
     def export_pdf(self):
+        layout_dpis = {
+            recipe.page_dpi
+            for entry in self.controller.session.entries
+            if (recipe := self._recipe(entry)).page_layout != "none"
+        }
+        if len(layout_dpis) > 1:
+            QMessageBox.warning(
+                self,
+                "Export PDF",
+                "Pages use different layout resolutions. Use the Layout stage to "
+                "apply the same output DPI to those pages before exporting.",
+            )
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Export PDF")
+        form = QFormLayout(dialog)
+        profile = QComboBox()
+        profile.setAccessibleName("PDF profile")
+        profile.addItem("For sharing", 85)
+        profile.addItem("Lossless", None)
+        form.addRow("Profile", profile)
+        description = QLabel()
+
+        def describe_profile():
+            description.setText(
+                "JPEG quality 85 for a smaller file."
+                if profile.currentData()
+                else "Preserves the pixels in each finished page."
+            )
+
+        describe_profile()
+        profile.currentIndexChanged.connect(describe_profile)
+        form.addRow("", description)
+        if any(".pdf" in entry.name.lower() for entry in self.controller.session.entries):
+            raster_note = QLabel(
+                "Exported pages are images. The original searchable text and links are lost."
+            )
+            raster_note.setWordWrap(True)
+            form.addRow(raster_note)
+        dpi = QSpinBox()
+        dpi.setAccessibleName("Resolution (DPI)")
+        if layout_dpis:
+            fixed = next(iter(layout_dpis))
+            dpi.setRange(fixed, fixed)
+            dpi.setEnabled(False)
+        else:
+            dpi.setRange(72, 1200)
+            dpi.setValue(300)
+        form.addRow("Resolution (DPI)", dpi)
+        if layout_dpis:
+            form.addRow("", QLabel("Set by the rendered page layout."))
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Choose file…")
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
         path, _ = QFileDialog.getSaveFileName(self, "Export PDF", "document.pdf", "PDF (*.pdf)")
         if path:
-            layout_dpis = {self._recipe(entry).page_dpi for entry in self.controller.session.entries
-                           if self._recipe(entry).page_layout != "none"}
-            preferred = next(iter(layout_dpis)) if len(layout_dpis) == 1 else 300
-            dpi, accepted = QInputDialog.getInt(self, "Export PDF", "Resolution (DPI)",
-                                               preferred, 72, 1200)
-            if accepted:
-                self._safe(lambda: self.controller.export_pdf(Path(path), dpi=dpi))
+            self._safe(
+                lambda: self.controller.export_pdf(
+                    Path(path), dpi=dpi.value(), jpeg_quality=profile.currentData()
+                )
+            )
 
     def export_images(self):
         path = QFileDialog.getExistingDirectory(self, "Export page images")
@@ -1242,13 +2509,18 @@ class UniScanWindow(QMainWindow):
             self._safe(lambda: self.controller.export_images(Path(path)))
 
     def closeEvent(self, event):
-        if self.capture.has_pending_delivery and QMessageBox.question(
-            self, "Captured pages not yet added",
-            "A captured batch has not been added to the document. Closing will discard those frames.\n"
-            "Return to Camera to retry, or discard and close.",
-            QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        ) != QMessageBox.StandardButton.Discard:
+        if (
+            self.capture.has_pending_delivery
+            and QMessageBox.question(
+                self,
+                "Captured pages not yet added",
+                "A captured batch has not been added to the document. Closing will discard those frames.\n"
+                "Return to Camera to retry, or discard and close.",
+                QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            != QMessageBox.StandardButton.Discard
+        ):
             event.ignore()
             return
         self._flush_edits()

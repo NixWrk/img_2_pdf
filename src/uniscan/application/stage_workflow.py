@@ -30,22 +30,45 @@ class Stage:
 
 
 STAGES = (
-    Stage("boundary", "Page boundary", ("perspective_points",)),
+    Stage("boundary", "Page boundary", ("perspective_points", "full_source_confirmed")),
     Stage("spread", "Split spread", ()),
-    Stage("orientation", "Orientation", ("orientation_method",)),
-    Stage("dewarp", "Page dewarp", (
-        "dewarp_method", "dewarp_model", "dewarp_already_applied", "uvdoc_cache_home",
-        "auto_dewarp_uvdoc", "auto_dewarp_uvdoc_grid",
-    )),
+    Stage("orientation", "Orientation", ("orientation_method", "manual_rotation_degrees")),
+    Stage(
+        "dewarp",
+        "Page dewarp",
+        (
+            "dewarp_method",
+            "dewarp_model",
+            "dewarp_already_applied",
+            "uvdoc_cache_home",
+            "auto_dewarp_uvdoc",
+            "auto_dewarp_uvdoc_grid",
+        ),
+    ),
     Stage("deskew", "Deskew", ("deskew_method", "deskew_angle_degrees")),
-    Stage("lighting", "Lighting", (
-        "shadow_method", "shadow_strength", "shadow_protected_region", "lighting_diagnostics",
-    )),
+    Stage(
+        "lighting",
+        "Lighting",
+        (
+            "shadow_method",
+            "shadow_strength",
+            "shadow_protected_region",
+            "lighting_diagnostics",
+        ),
+    ),
     # Legacy correct_illumination belongs here: the controller applies it in cleanup.
     Stage("cleanup", "Cleanup", ("postprocess_name", "preprocess_settings")),
-    Stage("layout", "Page layout", (
-        "page_layout", "page_dpi", "page_margin_mm", "horizontal_alignment", "vertical_alignment",
-    )),
+    Stage(
+        "layout",
+        "Page layout",
+        (
+            "page_layout",
+            "page_dpi",
+            "page_margin_mm",
+            "horizontal_alignment",
+            "vertical_alignment",
+        ),
+    ),
     Stage("result", "Result", ()),
 )
 STAGE_ORDER = tuple(stage.key for stage in STAGES)
@@ -101,9 +124,11 @@ def _disable(request: PageProcessingRequest, stage: str) -> PageProcessingReques
     changes: dict[str, object] = {
         "boundary": {"perspective_points": None},
         "spread": {},
-        "orientation": {"orientation_method": "none"},
+        "orientation": {"orientation_method": "none", "manual_rotation_degrees": 0},
         "dewarp": {
-            "dewarp_method": "none", "dewarp_model": None, "dewarp_already_applied": False,
+            "dewarp_method": "none",
+            "dewarp_model": None,
+            "dewarp_already_applied": False,
             "auto_dewarp_uvdoc": False,
         },
         "deskew": {"deskew_method": "none", "deskew_angle_degrees": None},
@@ -140,6 +165,9 @@ def stage_preview_request(
     cutoff = STAGE_ORDER.index(stage) + (view == "output" or stage == "result")
     for downstream in STAGE_ORDER[cutoff:]:
         request = _disable(request, downstream)
+    if stage in {"dewarp", "lighting"}:
+        # Both comparison panes use the frame of the editable curves/mask.
+        request.manual_rotation_degrees = 0
     return request
 
 
@@ -208,18 +236,28 @@ def stage_status(
         evidence = _get(diagnostics, "spread")
         if evidence is not None:
             reason = _get(evidence, "reason")
-            return StageSummary(stage_key, definition.label,
-                                _diagnostic_status(_get(evidence, "applied", False), reason),
-                                reason)
+            return StageSummary(
+                stage_key,
+                definition.label,
+                _diagnostic_status(_get(evidence, "applied", False), reason),
+                reason,
+            )
     return summarize_stage_statuses(request, diagnostics, crop_state=crop_state)[
         STAGE_ORDER.index(stage_key)
     ]
 
 
-_NOT_NEEDED_REASONS = frozenset({
-    "already_upright", "no_shadow_detected", "curvature_below_threshold",
-    "angle_below_threshold", "no_foreground", "no_candidates", "no_speckles",
-})
+_NOT_NEEDED_REASONS = frozenset(
+    {
+        "already_upright",
+        "no_shadow_detected",
+        "curvature_below_threshold",
+        "angle_below_threshold",
+        "no_foreground",
+        "no_candidates",
+        "no_speckles",
+    }
+)
 
 
 def _diagnostic_status(applied: bool, reason: str | None) -> StageStatus:
@@ -242,11 +280,17 @@ def _cleanup_enabled(request: PageProcessingRequest) -> bool:
         return False
     defaults = PreprocessSettings()
     # Parameters of disabled threshold/despeckle operations do not enable cleanup.
-    return any((
-        settings.contrast != defaults.contrast, settings.brightness != 0, settings.denoise != 0,
-        settings.correct_illumination, settings.apply_threshold,
-        settings.binarization_method != "none", settings.despeckle_strength != "none",
-    ))
+    return any(
+        (
+            settings.contrast != defaults.contrast,
+            settings.brightness != 0,
+            settings.denoise != 0,
+            settings.correct_illumination,
+            settings.apply_threshold,
+            settings.binarization_method != "none",
+            settings.despeckle_strength != "none",
+        )
+    )
 
 
 def summarize_stage_statuses(
@@ -273,14 +317,23 @@ def summarize_stage_statuses(
     request = _request(baseline)
     if crop_state not in ("none", "proposed", "applied"):
         raise ValueError(f"Unknown crop state: {crop_state!r}")
-    if spread_state not in ("not needed", "applied", "rejected", "edited", "off", "pending", "error"):
+    if spread_state not in (
+        "not needed",
+        "applied",
+        "rejected",
+        "edited",
+        "off",
+        "pending",
+        "error",
+    ):
         raise ValueError(f"Unknown spread state: {spread_state!r}")
     edited = frozenset(edited_stages)
     errors = errors or {}
     for key in edited | errors.keys():
         stage_definition(key)
     enabled = {
-        "orientation": request.orientation_method != "none",
+        "orientation": request.orientation_method != "none"
+        or bool(request.manual_rotation_degrees),
         "dewarp": request.dewarp_method != "none" or request.dewarp_already_applied,
         "deskew": request.deskew_method != "none" or request.deskew_angle_degrees is not None,
         "lighting": request.shadow_method != "none",
@@ -296,10 +349,13 @@ def summarize_stage_statuses(
         elif stage in edited:
             status = "edited"
         elif stage == "boundary":
-            status = "applied" if crop_state == "applied" else "pending"
-            reason = "crop_proposed" if crop_state == "proposed" else "crop_missing"
-            if status == "applied":
-                reason = None
+            if request.full_source_confirmed and request.perspective_points is None:
+                status, reason = "not needed", "full_source_confirmed"
+            elif crop_state == "applied":
+                status = "applied"
+            else:
+                status = "pending"
+                reason = "crop_proposed" if crop_state == "proposed" else "crop_missing"
         elif stage == "spread":
             status = spread_state
         elif stage == "result":
@@ -321,12 +377,16 @@ def summarize_stage_statuses(
             else:
                 status = _diagnostic_status(abs(angle) >= 0.05, reason)
             if angle == 0 and reason in (
-                "user_override", "hough_selected", "estimated",
+                "user_override",
+                "hough_selected",
+                "estimated",
             ):
                 status = "not needed"
         elif stage == "cleanup":
             # Despeckle diagnostics alone cannot describe contrast/binarization.
-            status = "applied" if "cleanup" in _get(diagnostics, "stage_durations_ms", {}) else "pending"
+            status = (
+                "applied" if "cleanup" in _get(diagnostics, "stage_durations_ms", {}) else "pending"
+            )
             if request.preprocess_settings is not None and (
                 request.preprocess_settings.despeckle_strength != "none"
             ):
@@ -338,7 +398,8 @@ def summarize_stage_statuses(
             reason = _get(evidence, "reason")
             status = (
                 _diagnostic_status(_get(evidence, "applied", False), reason)
-                if evidence is not None else "pending"
+                if evidence is not None
+                else "pending"
             )
         summaries.append(StageSummary(stage, definition.label, status, reason))
     return tuple(summaries)

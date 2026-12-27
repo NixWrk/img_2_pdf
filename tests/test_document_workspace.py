@@ -7,14 +7,18 @@ from uniscan.application.document_workspace import DocumentWorkspace
 
 def page(identity, *, review=False, crop="applied", recipe=None):
     return SimpleNamespace(
-        entry_id=identity, name="same-name.png", needs_review=review, crop_state=crop,
+        entry_id=identity,
+        name="same-name.png",
+        needs_review=review,
+        crop_state=crop,
         committed_processing=SimpleNamespace(recipe=recipe) if recipe else None,
     )
 
 
 def test_filter_then_reorder_preserves_page_identity_and_document_order():
-    session = SimpleNamespace(entries=[page("a"), page("b", review=True), page("c"),
-                                       page("d", review=True)])
+    session = SimpleNamespace(
+        entries=[page("a"), page("b", review=True), page("c"), page("d", review=True)]
+    )
     workspace = DocumentWorkspace(session)
     workspace.set_filter("attention")
     assert [(row.entry_id, row.document_index) for row in workspace.rows()] == [("b", 1), ("d", 3)]
@@ -42,12 +46,21 @@ def test_attention_includes_processing_errors_and_unchecked_boundaries():
 
 
 def test_custom_filter_does_not_label_automatic_processing_as_manual():
-    automatic = SimpleNamespace(perspective_points=None, deskew_method="hybrid",
-                                dewarp_model=None, shadow_protected_region=None)
-    custom = SimpleNamespace(perspective_points=None, deskew_method="manual",
-                             dewarp_model=None, shadow_protected_region=None)
-    workspace = DocumentWorkspace(SimpleNamespace(entries=[page("a", recipe=automatic),
-                                                          page("b", recipe=custom)]))
+    automatic = SimpleNamespace(
+        perspective_points=None,
+        deskew_method="hybrid",
+        dewarp_model=None,
+        shadow_protected_region=None,
+    )
+    custom = SimpleNamespace(
+        perspective_points=None,
+        deskew_method="manual",
+        dewarp_model=None,
+        shadow_protected_region=None,
+    )
+    workspace = DocumentWorkspace(
+        SimpleNamespace(entries=[page("a", recipe=automatic), page("b", recipe=custom)])
+    )
     workspace.set_filter("custom")
     assert [row.entry_id for row in workspace.rows()] == ["b"]
     assert workspace.targets(["b", "missing"]) == ("b",)

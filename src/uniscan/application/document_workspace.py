@@ -29,7 +29,12 @@ def has_custom_settings(entry) -> bool:
 
 
 def needs_attention(entry) -> bool:
-    return bool(getattr(entry, "needs_review", False)) or getattr(entry, "crop_state", "none") == "none"
+    if getattr(entry, "needs_review", False) or getattr(entry, "recovery_required", False):
+        return True
+    if getattr(entry, "crop_state", "none") != "none":
+        return False
+    committed = getattr(entry, "committed_processing", None)
+    return not (committed and getattr(committed.recipe, "full_source_confirmed", False))
 
 
 @dataclass(frozen=True)
@@ -66,13 +71,24 @@ class DocumentWorkspace:
 
     def indices_for_ids(self, identities: Iterable[str]) -> list[int]:
         chosen = set(identities)
-        return [index for index, entry in enumerate(self.session.entries) if entry.entry_id in chosen]
+        return [
+            index for index, entry in enumerate(self.session.entries) if entry.entry_id in chosen
+        ]
 
     def index_for_id(self, identity: str) -> int | None:
-        return next((index for index, entry in enumerate(self.session.entries)
-                     if entry.entry_id == identity), None)
+        return next(
+            (
+                index
+                for index, entry in enumerate(self.session.entries)
+                if entry.entry_id == identity
+            ),
+            None,
+        )
 
     def targets(self, identities: Iterable[str], *, all_pages: bool = False) -> tuple[str, ...]:
         chosen = set(identities)
-        return tuple(entry.entry_id for entry in self.session.entries
-                     if all_pages or entry.entry_id in chosen)
+        return tuple(
+            entry.entry_id
+            for entry in self.session.entries
+            if all_pages or entry.entry_id in chosen
+        )

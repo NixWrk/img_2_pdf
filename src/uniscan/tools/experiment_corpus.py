@@ -65,12 +65,21 @@ def _reference(content: str, rng: np.random.Generator) -> np.ndarray:
         return image
 
     token = int(rng.integers(1000, 9999))
-    cv2.putText(image, f"LIGHTING / {token}", (25, 42),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.65, ink, 1, cv2.LINE_AA)
+    cv2.putText(
+        image, f"LIGHTING / {token}", (25, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.65, ink, 1, cv2.LINE_AA
+    )
     rows = 3 if content in {"photo", "table"} else 9
     for row in range(rows):
-        cv2.putText(image, f"Row {row + 1:02d}: paired clean page 0123", (25, 75 + row * 25),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.44, ink, 1, cv2.LINE_AA)
+        cv2.putText(
+            image,
+            f"Row {row + 1:02d}: paired clean page 0123",
+            (25, 75 + row * 25),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.44,
+            ink,
+            1,
+            cv2.LINE_AA,
+        )
 
     if content in {"marks", "seal"}:
         # Distinct blue, green and red marks; never whiten or desaturate truth.
@@ -78,22 +87,39 @@ def _reference(content: str, rng: np.random.Generator) -> np.ndarray:
             cv2.rectangle(image, (x, 310), (x + 8, 318), color, -1)
         if content == "seal":
             cv2.circle(image, (390, 275), 36, (45, 50, 195), 2, cv2.LINE_AA)
-            cv2.putText(image, "OK", (370, 281), cv2.FONT_HERSHEY_SIMPLEX,
-                        0.6, (45, 50, 195), 2, cv2.LINE_AA)
+            cv2.putText(
+                image,
+                "OK",
+                (370, 281),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.6,
+                (45, 50, 195),
+                2,
+                cv2.LINE_AA,
+            )
     elif content == "table":
         for x in range(25, 456, 86):
             cv2.line(image, (x, 150), (x, 325), ink, 1)
         for y in range(150, 326, 25):
             cv2.line(image, (25, y), (455, y), ink, 1)
         for row in range(6):
-            cv2.putText(image, f"{row + 1}    12.50     7     87.50", (32, 169 + row * 25),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.4, ink, 1, cv2.LINE_AA)
+            cv2.putText(
+                image,
+                f"{row + 1}    12.50     7     87.50",
+                (32, 169 + row * 25),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.4,
+                ink,
+                1,
+                cv2.LINE_AA,
+            )
     elif content == "photo":
         # Synthetic textured landscape panel, not a photograph or external asset.
         y, x = np.mgrid[:170, :400]
         noise = rng.integers(-10, 11, size=(170, 400))
-        panel = np.stack((130 + y * 0.15 + noise, 100 + x * 0.12 + noise,
-                          70 + y * 0.25 + noise), axis=-1).astype(np.uint8)
+        panel = np.stack(
+            (130 + y * 0.15 + noise, 100 + x * 0.12 + noise, 70 + y * 0.25 + noise), axis=-1
+        ).astype(np.uint8)
         cv2.circle(panel, (320, 42), 23, (95, 185, 225), -1, cv2.LINE_AA)
         cv2.fillPoly(panel, [np.array([[0, 170], [100, 65], [210, 170]])], (65, 95, 75))
         cv2.fillPoly(panel, [np.array([[130, 170], [275, 78], [399, 170]])], (85, 120, 90))
@@ -134,33 +160,51 @@ def generate_experiment_corpus(output_dir: Path, *, seed: int = 20261003) -> Pat
         distorted = np.rint(reference.astype(np.float64) * field[..., None]).astype(np.uint8)
         input_name = f"inputs/{case_id}.png"
         reference_name = f"references/{case_id}.png"
-        cases.append({
-            "id": case_id, "category": category,
-            "input": input_name, "reference": reference_name, "output": f"{case_id}.png",
-            "inputSha256": _write_png(root / input_name, distorted),
-            "referenceSha256": _write_png(root / reference_name, reference),
-            "weight": 1.0,
-            "generationTruth": {
-                "content": content, "illumination": kind, "noop": kind == "identity",
-                "minIllumination": float(field.min()),
-                "maxIllumination": float(field.max()),
-                "saturationClippedSamples": 0,
-                "zeroIlluminationPixels": int(np.count_nonzero(field == 0)),
-                "recoverability": "information-lost" if kind == "blackout" else
-                                  "identity" if kind == "identity" else "bounded-quantization",
-                "inverseMaxAbsoluteError": None if kind == "blackout" else
-                                           0.0 if kind == "identity" else
-                                           float(0.5 / field.min() + 0.5),
-            },
-        })
+        cases.append(
+            {
+                "id": case_id,
+                "category": category,
+                "input": input_name,
+                "reference": reference_name,
+                "output": f"{case_id}.png",
+                "inputSha256": _write_png(root / input_name, distorted),
+                "referenceSha256": _write_png(root / reference_name, reference),
+                "weight": 1.0,
+                "generationTruth": {
+                    "content": content,
+                    "illumination": kind,
+                    "noop": kind == "identity",
+                    "minIllumination": float(field.min()),
+                    "maxIllumination": float(field.max()),
+                    "saturationClippedSamples": 0,
+                    "zeroIlluminationPixels": int(np.count_nonzero(field == 0)),
+                    "recoverability": "information-lost"
+                    if kind == "blackout"
+                    else "identity"
+                    if kind == "identity"
+                    else "bounded-quantization",
+                    "inverseMaxAbsoluteError": None
+                    if kind == "blackout"
+                    else 0.0
+                    if kind == "identity"
+                    else float(0.5 / field.min() + 0.5),
+                },
+            }
+        )
     manifest = {
-        "schemaVersion": 1, "corpusVersion": "synthetic-lighting-v1", "task": "lighting",
+        "schemaVersion": 1,
+        "corpusVersion": "synthetic-lighting-v1",
+        "task": "lighting",
         "metricWeights": {"ssim": 0.45, "edgeF1": 0.30, "psnr": 0.25},
         "provenance": {
-            "type": "synthetic", "generator": "uniscan.tools.experiment_corpus",
-            "generatorVersion": GENERATOR_VERSION, "seed": seed,
-            "numpyVersion": np.__version__, "opencvVersion": cv2.__version__,
-            "randomGenerator": "PCG64", "imageSize": [_WIDTH, _HEIGHT],
+            "type": "synthetic",
+            "generator": "uniscan.tools.experiment_corpus",
+            "generatorVersion": GENERATOR_VERSION,
+            "seed": seed,
+            "numpyVersion": np.__version__,
+            "opencvVersion": cv2.__version__,
+            "randomGenerator": "PCG64",
+            "imageSize": [_WIDTH, _HEIGHT],
             "distortion": "uint8(rint(reference * scalar illumination)); BGR channels",
             "limitations": [
                 "Small synthetic experiment, not a real-world benchmark or model-quality claim.",
@@ -174,16 +218,22 @@ def generate_experiment_corpus(output_dir: Path, *, seed: int = 20261003) -> Pat
         },
         "runnerPolicy": {
             "referenceLeak": False,
-            "allowedImageField": "input", "candidateOutputRoot": "separate-directory",
+            "allowedImageField": "input",
+            "candidateOutputRoot": "separate-directory",
             "evaluationOnly": ["reference", "referenceSha256", "generationTruth"],
             "requirement": "Runner must never read references or generation truth. This manifest "
-                           "documents the contract; filesystem isolation must be enforced by runner.",
+            "documents the contract; filesystem isolation must be enforced by runner.",
         },
-        "unrecoverableCases": [{"id": "lighting-12", "reason":
-                                "Zero illumination erases text and paper values in the shadow."}],
+        "unrecoverableCases": [
+            {
+                "id": "lighting-12",
+                "reason": "Zero illumination erases text and paper values in the shadow.",
+            }
+        ],
         "cases": cases,
     }
     manifest_path = root / "manifest.json"
-    manifest_path.write_bytes((json.dumps(manifest, indent=2, sort_keys=True, allow_nan=False)
-                               + "\n").encode("utf-8"))
+    manifest_path.write_bytes(
+        (json.dumps(manifest, indent=2, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")
+    )
     return manifest_path

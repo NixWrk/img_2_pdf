@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import ast
+import base64
+import hashlib
 from collections import deque
 from dataclasses import dataclass
 from importlib.metadata import (
@@ -95,11 +97,14 @@ class FrozenEntry:
     source: Path
     kind: str
     owner: str | None = None
+    coowners: tuple[str, ...] = ()
 
 
 def _project_requirements() -> tuple[list[Requirement], list[Requirement]]:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     runtime = [Requirement(raw) for raw in project["dependencies"]]
+    # The portable ZIP also ships the optional Tk frontend for existing users.
+    runtime.extend(Requirement(raw) for raw in project["optional-dependencies"]["legacy-tk"])
     build = [Requirement("pyinstaller")]
     return runtime, build
 
@@ -199,8 +204,8 @@ def _normalized_path(path: Path) -> str:
     return os.path.normcase(str(path.resolve(strict=False)))
 
 
-def _installed_file_owners() -> dict[str, set[str]]:
-    owners: dict[str, set[str]] = {}
+def _installed_file_owners() -> dict[str, dict[str, str | None]]:
+    owners: dict[str, dict[str, str | None]] = {}
     for dist in distributions():
         name = dist.metadata.get("Name")
         if not name:
@@ -208,7 +213,10 @@ def _installed_file_owners() -> dict[str, set[str]]:
         key = canonicalize_name(name)
         for entry in dist.files or ():
             located = Path(dist.locate_file(entry))
-            owners.setdefault(_normalized_path(located), set()).add(key)
+            digest = entry.hash
+            owners.setdefault(_normalized_path(located), {})[key] = (
+                digest.value if digest and digest.mode == "sha256" else None
+            )
     return owners
 
 
@@ -247,18 +255,25 @@ def _assign_frozen_owners(entries: list[FrozenEntry]) -> list[FrozenEntry]:
     file_owners = _installed_file_owners()
     resolved: list[FrozenEntry] = []
     for entry in entries:
-        owners = file_owners.get(_normalized_path(entry.source), set()) - {PROJECT_DISTRIBUTION}
+        records = file_owners.get(_normalized_path(entry.source), {})
+        owners = sorted(records.keys() - {PROJECT_DISTRIBUTION})
         if len(owners) > 1:
-            raise RuntimeError(
-                f"Ambiguous frozen distribution owner for {entry.source}: {sorted(owners)}"
-            )
-        owner = next(iter(owners), None)
+            # Split wheels (e.g. PySide6) can ship the same namespace file. Keep
+            # every owner only when every wheel's RECORD matches the frozen input.
+            with entry.source.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").digest()
+            encoded = base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+            if any(records[name] != encoded for name in owners):
+                raise RuntimeError(
+                    f"Ambiguous frozen distribution owner for {entry.source}: {owners}"
+                )
         resolved.append(
             FrozenEntry(
                 destination=entry.destination,
                 source=entry.source,
                 kind=entry.kind,
-                owner=owner,
+                owner=owners[0] if owners else None,
+                coowners=tuple(owners[1:]),
             )
         )
     return resolved
@@ -268,16 +283,40 @@ def _audit_frozen_distributions(
     entries: list[FrozenEntry],
     scoped: dict[str, tuple[object, frozenset[str]]],
 ) -> set[str]:
-    frozen = {entry.owner for entry in entries if entry.owner}
-    unexpected = sorted(
-        key for key in frozen if key not in scoped or "runtime" not in scoped[key][1]
-    )
+    frozen: set[str] = set()
+    unexpected: set[str] = set()
+    for entry in entries:
+        if entry.owner is None:
+            continue
+        owners = (entry.owner, *entry.coowners)
+        frozen.update(owners)
+        for owner in owners:
+            if owner in scoped and (
+                "runtime" in scoped[owner][1]
+                or (owner == "pyinstaller" and _is_pyinstaller_runtime(entry))
+            ):
+                continue
+            unexpected.add(owner)
     if unexpected:
         raise RuntimeError(
             "Frozen payload contains undeclared/build-only distribution(s): "
-            + ", ".join(unexpected)
+            + ", ".join(sorted(unexpected))
         )
     return frozen
+
+
+def _is_pyinstaller_runtime(entry: FrozenEntry) -> bool:
+    if entry.kind == "PYSOURCE":
+        return (
+            entry.destination == "pyiboot01_bootstrap" and entry.source.parent.name == "loader"
+        ) or (entry.destination.startswith("pyi_rth_") and entry.source.parent.name == "rthooks")
+    return (
+        entry.kind == "PYMODULE"
+        and (
+            entry.destination == "_pyi_rth_utils" or entry.destination.startswith("_pyi_rth_utils.")
+        )
+        and entry.source.parent.name == "_pyi_rth_utils"
+    )
 
 
 def _normalized_frozen_destination(destination: str) -> str:
@@ -439,7 +478,7 @@ def _is_relative_to(path: Path, parent: Path) -> bool:
 
 def _native_runtime_owner(entry: FrozenEntry, runtime_prefix: Path) -> str | None:
     if entry.owner:
-        return entry.owner
+        return ", ".join((entry.owner, *entry.coowners))
     destination = entry.destination.lower()
     source = entry.source
     if Path(destination).suffix.lower() not in NATIVE_SUFFIXES:

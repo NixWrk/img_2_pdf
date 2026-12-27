@@ -20,7 +20,7 @@ from uniscan.core.dewarp import DewarpModel
 from uniscan.core.preprocess import PreprocessSettings
 from uniscan.core.processing import PageProcessingRequest, process_document_page
 from uniscan.io.loaders import imread_unicode, imwrite_unicode
-from uniscan.session import CaptureEntry, ProcessingRecipe
+from uniscan.session import ProcessingRecipe
 
 
 def image(value=120, width=40):
@@ -64,9 +64,12 @@ def processor(monkeypatch):
 
 
 def add(controller, count=1):
-    return [entry.entry_id for entry in controller.add_images(
-        [(f"page-{number}", image(number + 120)) for number in range(count)]
-    )]
+    return [
+        entry.entry_id
+        for entry in controller.add_images(
+            [(f"page-{number}", image(number + 120)) for number in range(count)]
+        )
+    ]
 
 
 def finish(controller):
@@ -81,8 +84,11 @@ def finish(controller):
 
 
 def terminal(events, job_id):
-    return next(event for event in reversed(events)
-                if event.job_id == job_id and event.kind in {"completed", "stale", "cancelled", "error"})
+    return next(
+        event
+        for event in reversed(events)
+        if event.job_id == job_id and event.kind in {"completed", "stale", "cancelled", "error"}
+    )
 
 
 def test_add_is_durable_and_does_not_start_processing(controllers):
@@ -95,13 +101,16 @@ def test_add_is_durable_and_does_not_start_processing(controllers):
     assert controller.can_export
     controller.close()
     restored = create()
-    assert [entry.entry_id for entry in restored.session.entries] == [identities[2], *identities[:2]]
+    assert [entry.entry_id for entry in restored.session.entries] == [
+        identities[2],
+        *identities[:2],
+    ]
     assert set(restored.selected_ids) == set(identities[1:])
     assert restored.entry(identities[1]).current_image[0, 0, 0] == 121
 
 
 def test_worker_cannot_publish_until_owner_polls(controller, processor):
-    identity, = add(controller)
+    (identity,) = add(controller)
     job = controller.process_pages([identity])
     controller._jobs[job].future.result(timeout=10)
     assert controller.entry(identity).committed_processing is None
@@ -114,7 +123,9 @@ def test_worker_cannot_publish_until_owner_polls(controller, processor):
 
 
 @pytest.mark.parametrize("old_fails", [False, True])
-def test_old_completion_cannot_overwrite_new_recipe_or_error(controller, processor, monkeypatch, old_fails):
+def test_old_completion_cannot_overwrite_new_recipe_or_error(
+    controller, processor, monkeypatch, old_fails
+):
     fake, _calls = processor
     started, release = threading.Event(), threading.Event()
 
@@ -127,7 +138,7 @@ def test_old_completion_cannot_overwrite_new_recipe_or_error(controller, process
         return fake(pixels, request)
 
     monkeypatch.setattr(service, "process_document_page", gated)
-    identity, = add(controller)
+    (identity,) = add(controller)
     controller.set_stage_recipe(identity, PageProcessingRequest(shadow_strength=0.2))
     old = controller.process_pages([identity])
     assert started.wait(5)
@@ -167,7 +178,7 @@ def test_processing_preserves_identity_across_reorder_and_selection(controller, 
 
 @pytest.mark.parametrize("mutation", ["replace", "delete", "discard"])
 def test_changed_or_deleted_source_cannot_receive_pending_result(controller, processor, mutation):
-    identity, = add(controller)
+    (identity,) = add(controller)
     job = controller.process_pages([identity])
     controller._jobs[job].future.result(timeout=5)
     if mutation == "replace":
@@ -179,13 +190,15 @@ def test_changed_or_deleted_source_cannot_receive_pending_result(controller, pro
     assert terminal(finish(controller), job).kind == "stale"
     if mutation != "delete":
         assert controller.entry(identity).committed_processing is None
-        assert controller.entry(identity).current_image[0, 0, 0] == (210 if mutation == "replace" else 120)
+        assert controller.entry(identity).current_image[0, 0, 0] == (
+            210 if mutation == "replace" else 120
+        )
 
 
 def test_failed_draft_and_committed_pixels_survive_recovery(controllers, processor, monkeypatch):
     create, _root = controllers
     controller = create()
-    identity, = add(controller)
+    (identity,) = add(controller)
     controller.set_stage_recipe(identity, PageProcessingRequest(shadow_strength=0.6))
     controller.process_pages([identity])
     finish(controller)
@@ -214,7 +227,7 @@ def test_failed_draft_and_committed_pixels_survive_recovery(controllers, process
 def test_recovery_rejects_draft_with_changed_source_identity(controllers):
     create, _root = controllers
     controller = create()
-    identity, = add(controller)
+    (identity,) = add(controller)
     controller.set_stage_recipe(identity, PageProcessingRequest(shadow_strength=0.4))
     path = controller.entry(identity).original_path
     controller.close()
@@ -224,7 +237,7 @@ def test_recovery_rejects_draft_with_changed_source_identity(controllers):
 
 
 def test_cancel_retains_draft_until_explicit_discard(controller, processor):
-    identity, = add(controller)
+    (identity,) = add(controller)
     job = controller.process_pages([identity])
     controller._jobs[job].future.result(timeout=5)
     controller.cancel()
@@ -235,7 +248,9 @@ def test_cancel_retains_draft_until_explicit_discard(controller, processor):
     assert controller.can_export
 
 
-def test_close_returns_without_waiting_but_holds_lock_and_assets(controllers, processor, monkeypatch):
+def test_close_returns_without_waiting_but_holds_lock_and_assets(
+    controllers, processor, monkeypatch
+):
     create, _root = controllers
     controller = create()
     fake, _calls = processor
@@ -247,7 +262,7 @@ def test_close_returns_without_waiting_but_holds_lock_and_assets(controllers, pr
         return fake(pixels, request)
 
     monkeypatch.setattr(service, "process_document_page", gated)
-    identity, = add(controller)
+    (identity,) = add(controller)
     original = controller.entry(identity).original_path
     controller.process_pages([identity])
     assert started.wait(5)
@@ -274,7 +289,7 @@ def test_invalid_recovery_releases_constructor_lock(controllers):
     state = root / "state"
     state.mkdir()
     (state / "application_drafts.json").write_text("{", encoding="utf-8")
-    with pytest.raises(ValueError, match="recovery"):
+    with pytest.raises(ValueError, match="autosave is missing"):
         create()
     (state / "application_drafts.json").unlink()
     assert not create().busy
@@ -288,10 +303,14 @@ def test_owner_thread_required(controller):
 
 
 def test_stage_commands_preserve_other_scopes_and_queue_only(controller):
-    identity, = add(controller)
-    request = PageProcessingRequest(deskew_method="manual", deskew_angle_degrees=3,
-                                    shadow_method="auto", shadow_strength=0.3,
-                                    preprocess_settings=PreprocessSettings(contrast=1.2))
+    (identity,) = add(controller)
+    request = PageProcessingRequest(
+        deskew_method="manual",
+        deskew_angle_degrees=3,
+        shadow_method="auto",
+        shadow_strength=0.3,
+        preprocess_settings=PreprocessSettings(contrast=1.2),
+    )
     controller.set_stage_recipe(identity, request)
     controller.disable_stage(identity, "deskew")
     assert controller.recipe(identity).deskew_method == "none"
@@ -310,12 +329,14 @@ def test_stage_commands_preserve_other_scopes_and_queue_only(controller):
 
 
 def test_retake_invalidates_manual_geometry_retains_photometric_settings(controller):
-    identity, = add(controller)
+    (identity,) = add(controller)
     request = PageProcessingRequest(
         perspective_points=((0, 0), (39, 0), (39, 23), (0, 23)),
-        deskew_method="manual", deskew_angle_degrees=4,
-        dewarp_model=DewarpModel("textline", ((0., 0.), (0.5, 0.1), (1., 0.))),
-        shadow_strength=0.3, shadow_protected_region=(0.1, 0.1, 0.4, 0.4),
+        deskew_method="manual",
+        deskew_angle_degrees=4,
+        dewarp_model=DewarpModel("textline", ((0.0, 0.0), (0.5, 0.1), (1.0, 0.0))),
+        shadow_strength=0.3,
+        shadow_protected_region=(0.1, 0.1, 0.4, 0.4),
         preprocess_settings=PreprocessSettings(contrast=1.2),
     )
     controller.set_stage_recipe(identity, request)
@@ -334,9 +355,13 @@ def test_split_uses_boundary_input_then_replaces_original_position(controller):
     before, source, after = add(controller, 3)
     pixels = np.tile(np.arange(40, dtype=np.uint8)[None, :, None], (24, 1, 3))
     controller.replace_source(source, pixels)
-    controller.set_stage_recipe(source, PageProcessingRequest(
-        preprocess_settings=PreprocessSettings(brightness=30), shadow_strength=0.4,
-    ))
+    controller.set_stage_recipe(
+        source,
+        PageProcessingRequest(
+            preprocess_settings=PreprocessSettings(brightness=30),
+            shadow_strength=0.4,
+        ),
+    )
     controller.select_pages([source])
     job = controller.split_page(source, 0.25)
     controller._jobs[job].future.result(timeout=5)
@@ -356,7 +381,9 @@ def test_split_uses_boundary_input_then_replaces_original_position(controller):
 
 
 @pytest.mark.parametrize("failure", ["insert", "draft_save", "manifest_after_save"])
-def test_split_failure_preserves_original_document_source_and_draft(controller, monkeypatch, failure):
+def test_split_failure_preserves_original_document_source_and_draft(
+    controller, monkeypatch, failure
+):
     identities = add(controller, 3)
     source = identities[1]
     controller.set_stage_recipe(source, PageProcessingRequest(shadow_strength=0.3))
@@ -401,7 +428,7 @@ def test_split_failure_preserves_original_document_source_and_draft(controller, 
 
 
 def test_split_stale_if_source_changes_before_poll(controller):
-    source, = add(controller)
+    (source,) = add(controller)
     job = controller.split_page(source, 0.5)
     controller._jobs[job].future.result(timeout=5)
     controller.replace_source(source, image(210))
@@ -412,7 +439,7 @@ def test_split_stale_if_source_changes_before_poll(controller):
 
 @pytest.mark.parametrize("ratio", [0, 1, -0.5, float("nan"), float("inf")])
 def test_invalid_split_ratio_is_rejected_before_creating_job(controller, ratio):
-    source, = add(controller)
+    (source,) = add(controller)
     with pytest.raises(ValueError, match="ratio"):
         controller.split_page(source, ratio)
     assert not controller.busy
@@ -453,7 +480,9 @@ def test_changed_document_never_publishes_stale_pdf(controller, mutation):
         add(controller)
     else:
         controller.cancel()
-    assert terminal(finish(controller), job).kind == ("cancelled" if mutation == "cancel" else "stale")
+    assert terminal(finish(controller), job).kind == (
+        "cancelled" if mutation == "cancel" else "stale"
+    )
     assert output.read_bytes() == b"previous export"
     assert not list(output.parent.glob("*.controller-*.pdf"))
 
@@ -485,21 +514,24 @@ def test_image_export_refuses_unowned_collision(controller):
     assert collision.read_bytes() == b"unrelated original"
 
 
-def test_process_publication_rolls_back_entire_batch_on_second_write_failure(controller, processor, monkeypatch):
+def test_process_publication_rolls_back_entire_batch_on_second_write_failure(
+    controller, processor, monkeypatch
+):
     identities = add(controller, 2)
     job = controller.process_pages(identities)
     controller._jobs[job].future.result(timeout=5)
-    original = CaptureEntry.current_image
+    store = controller.session.store
+    original = store.adopt_current
     failed = False
 
-    def setter(entry, pixels):
+    def fail_second(identity, prepared, job_dir):
         nonlocal failed
-        if entry.entry_id == identities[1] and not failed:
+        if identity == identities[1] and not failed:
             failed = True
             raise OSError("second page cannot be written")
-        original.fset(entry, pixels)
+        original(identity, prepared, job_dir)
 
-    monkeypatch.setattr(CaptureEntry, "current_image", property(original.fget, setter))
+    monkeypatch.setattr(store, "adopt_current", fail_second)
     assert terminal(finish(controller), job).kind == "error"
     for number, identity in enumerate(identities):
         assert controller.entry(identity).current_image[0, 0, 0] == number + 120
@@ -521,24 +553,44 @@ def test_import_uses_pipeline_proposals_and_waits_for_poll(controller, monkeypat
         assert options.detect_document and options.detect_proposal_only
         assert not options.two_page_mode
         name, pixels = items[0]
-        return [SimpleNamespace(name=name, raw=pixels, warped=image(10), contour=corners,
-                                backend="test", needs_review=False, review_reasons=())]
+        return [
+            SimpleNamespace(
+                name=name,
+                raw=pixels,
+                warped=image(10),
+                contour=corners,
+                backend="test",
+                needs_review=False,
+                review_reasons=(),
+            )
+        ]
 
     monkeypatch.setattr(service, "iter_input_items", loaded)
     monkeypatch.setattr(service, "process_loaded_items", pipeline)
     job = controller.import_paths([controller.state_dir / "input.pdf"], pdf_dpi=144)
-    controller._jobs[job].future.result(timeout=5)
+    (staged,) = controller._jobs[job].future.result(timeout=5)
     assert not controller.session.entries
-    assert terminal(finish(controller), job).kind == "completed"
+    assert not list(controller.session.store.pages_dir.iterdir())
+    assert staged.thumb_path.is_file() and staged.preview_current_path.is_file()
+    with monkeypatch.context() as publish:
+        publish.setattr(
+            controller.session.store,
+            "_write_page_set",
+            lambda *_a, **_kw: pytest.fail("Publication re-encoded a staged page"),
+        )
+        publish.setattr(
+            service, "_read", lambda *_a: pytest.fail("Publication decoded a staged page")
+        )
+        assert terminal(finish(controller), job).kind == "completed"
     assert calls[0][1]["pdf_dpi"] == 144
-    entry, = controller.session.entries
+    (entry,) = controller.session.entries
     assert entry.original_image[0, 0, 0] == 200
     assert entry.crop_state == "proposed"
     assert entry.committed_processing is None and not controller.busy
 
 
 def test_import_failure_never_commits_partial_document(controller, monkeypatch):
-    before, = add(controller)
+    (before,) = add(controller)
 
     def loaded(_paths, **_kwargs):
         yield "first.png", image(200)
@@ -548,10 +600,21 @@ def test_import_failure_never_commits_partial_document(controller, monkeypatch):
     # Keep detection local and lightweight; the publication failure is the target.
     from types import SimpleNamespace
 
-    monkeypatch.setattr(service, "process_loaded_items", lambda items, **kwargs: [SimpleNamespace(
-        name=items[0][0], raw=items[0][1], warped=items[0][1], contour=None,
-        backend=None, needs_review=True, review_reasons=("test",),
-    )])
+    monkeypatch.setattr(
+        service,
+        "process_loaded_items",
+        lambda items, **kwargs: [
+            SimpleNamespace(
+                name=items[0][0],
+                raw=items[0][1],
+                warped=items[0][1],
+                contour=None,
+                backend=None,
+                needs_review=True,
+                review_reasons=("test",),
+            )
+        ],
+    )
     job = controller.import_paths([controller.state_dir / "input.png"])
     assert terminal(finish(controller), job).kind == "error"
     assert [entry.entry_id for entry in controller.session.entries] == [before]
@@ -559,10 +622,14 @@ def test_import_failure_never_commits_partial_document(controller, monkeypatch):
 
 def test_automatic_processing_preserves_saved_manual_and_lens_choices(controller, processor):
     _fake, calls = processor
-    identity, = add(controller)
-    request = PageProcessingRequest(deskew_method="manual", deskew_angle_degrees=2,
-                                    shadow_method="none", postprocess_name="Grayscale",
-                                    preprocess_settings=PreprocessSettings(contrast=1.25, brightness=10))
+    (identity,) = add(controller)
+    request = PageProcessingRequest(
+        deskew_method="manual",
+        deskew_angle_degrees=2,
+        shadow_method="none",
+        postprocess_name="Grayscale",
+        preprocess_settings=PreprocessSettings(contrast=1.25, brightness=10),
+    )
     controller.set_stage_recipe(identity, request)
     controller.process_pages([identity], automatic=True)
     finish(controller)
@@ -577,7 +644,7 @@ def test_automatic_processing_preserves_saved_manual_and_lens_choices(controller
 
 
 def test_draft_save_failure_rolls_back_recipe_and_keeps_previous_error(controller, monkeypatch):
-    identity, = add(controller)
+    (identity,) = add(controller)
     controller.set_stage_recipe(identity, PageProcessingRequest(shadow_strength=0.3))
     controller.errors[identity] = "previous failure"
     controller.save()
@@ -601,10 +668,13 @@ def test_draft_save_failure_rolls_back_recipe_and_keeps_previous_error(controlle
 
 
 def test_disabling_committed_boundary_removes_stale_contour_metadata(controller, processor):
-    identity, = add(controller)
-    controller.set_stage_recipe(identity, PageProcessingRequest(
-        perspective_points=((0, 0), (39, 0), (39, 23), (0, 23)),
-    ))
+    (identity,) = add(controller)
+    controller.set_stage_recipe(
+        identity,
+        PageProcessingRequest(
+            perspective_points=((0, 0), (39, 0), (39, 23), (0, 23)),
+        ),
+    )
     controller.process_pages([identity])
     finish(controller)
     assert controller.entry(identity).detected_contour is not None
@@ -617,7 +687,7 @@ def test_disabling_committed_boundary_removes_stale_contour_metadata(controller,
 
 
 def test_split_applies_perspective_before_cut_and_keeps_cleanup_pending(controller):
-    source, = add(controller)
+    (source,) = add(controller)
     pixels = np.tile(np.arange(40, dtype=np.uint8)[None, :, None], (24, 1, 3))
     controller.replace_source(source, pixels)
     request = PageProcessingRequest(
@@ -628,8 +698,9 @@ def test_split_applies_perspective_before_cut_and_keeps_cleanup_pending(controll
     expected = process_document_page(pixels, controller.stage_preview(source, "spread").input).image
     job = controller.split_page(source, 0.5)
     left, right = terminal(finish(controller), job).result
-    combined = np.concatenate([controller.entry(left).original_image,
-                               controller.entry(right).original_image], axis=1)
+    combined = np.concatenate(
+        [controller.entry(left).original_image, controller.entry(right).original_image], axis=1
+    )
     np.testing.assert_array_equal(combined, expected)
     assert controller.recipe(left).perspective_points is None
     assert controller.recipe(left).preprocess_settings.brightness == 30
@@ -650,6 +721,25 @@ def test_split_children_and_drafts_survive_recovery_in_document_order(controller
     assert set(restored.drafts) == {left, right}
 
 
+def test_book_import_keeps_single_page_boundaries_editable(controller, monkeypatch):
+    from uniscan.core.pipeline import PageResult
+
+    original = np.full((600, 400, 3), 205, np.uint8)
+    original[14:16, 5:12] = (101, 51, 185)
+    crop = original[30:-30, 30:-30]
+    points = np.float32([[30, 30], [369, 30], [369, 569], [30, 569]])
+    path = controller.state_dir / "leaf.png"
+    assert imwrite_unicode(path, original)
+    page = PageResult("leaf", original, crop, crop, points, "cv_hybrid", True, None)
+    monkeypatch.setattr(service, "process_loaded_items", lambda *_args, **_kw: [page])
+    job = controller.import_paths([path], split_spreads=True)
+    (entry_id,) = terminal(finish(controller), job).result
+    entry = controller.entry(entry_id)
+    np.testing.assert_array_equal(entry.original_image, original)
+    np.testing.assert_array_equal(entry.automatic_contour, points)
+    assert entry.crop_state == "proposed"
+
+
 def test_pdf_import_actually_rasterizes_pages(controller, monkeypatch):
     from types import SimpleNamespace
     from uniscan.export import export_pages_as_pdf
@@ -661,8 +751,17 @@ def test_pdf_import_actually_rasterizes_pages(controller, monkeypatch):
     def pipeline(items, **_kwargs):
         name, pixels = items[0]
         calls.append(pixels.copy())
-        return [SimpleNamespace(name=name, raw=pixels, warped=pixels, contour=None,
-                                backend=None, needs_review=True, review_reasons=())]
+        return [
+            SimpleNamespace(
+                name=name,
+                raw=pixels,
+                warped=pixels,
+                contour=None,
+                backend=None,
+                needs_review=True,
+                review_reasons=(),
+            )
+        ]
 
     monkeypatch.setattr(service, "process_loaded_items", pipeline)
     job = controller.import_paths([source], pdf_dpi=100)
@@ -675,30 +774,78 @@ def test_pdf_import_actually_rasterizes_pages(controller, monkeypatch):
 def test_import_publication_rolls_back_if_second_page_cannot_persist(controller, monkeypatch):
     from types import SimpleNamespace
 
-    before, = add(controller)
-    monkeypatch.setattr(service, "iter_input_items", lambda *args, **kwargs: iter([
-        ("first", image(130)), ("second", image(210)),
-    ]))
-    monkeypatch.setattr(service, "process_loaded_items", lambda items, **kwargs: [SimpleNamespace(
-        name=items[0][0], raw=items[0][1], warped=items[0][1], contour=None,
-        backend=None, needs_review=True, review_reasons=(),
-    )])
-    original = controller.session.add_image_with_contour
+    (before,) = add(controller)
+    monkeypatch.setattr(
+        service,
+        "iter_input_items",
+        lambda *args, **kwargs: iter(
+            [
+                ("first", image(130)),
+                ("second", image(210)),
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        service,
+        "process_loaded_items",
+        lambda items, **kwargs: [
+            SimpleNamespace(
+                name=items[0][0],
+                raw=items[0][1],
+                warped=items[0][1],
+                contour=None,
+                backend=None,
+                needs_review=True,
+                review_reasons=(),
+            )
+        ],
+    )
+    original = controller.session.add_entry
     calls = 0
 
-    def fail_second(**kwargs):
+    def fail_second(entry):
         nonlocal calls
         calls += 1
         if calls == 2:
             raise OSError("second page disk full")
-        return original(**kwargs)
+        return original(entry)
 
-    monkeypatch.setattr(controller.session, "add_image_with_contour", fail_second)
+    monkeypatch.setattr(controller.session, "add_entry", fail_second)
     job = controller.import_paths([controller.state_dir / "input.png"])
     assert terminal(finish(controller), job).kind == "error"
     assert [entry.entry_id for entry in controller.session.entries] == [before]
     saved = json.loads(controller.autosave_path.read_text(encoding="utf-8"))
     assert [entry["entryId"] for entry in saved["entries"]] == [before]
+
+
+@pytest.mark.parametrize("fault", ["cancel", "missing_thumb", "occupied_target"])
+def test_staged_import_rollback_and_retry_preserve_existing_pages(controller, fault):
+    (before,) = add(controller)
+    sources = []
+    for i, value in enumerate((58, 240)):
+        path = controller.state_dir / f"scan-{i}.png"
+        assert imwrite_unicode(path, image(value))
+        sources.append(path)
+    job = controller.import_paths(sources, detect_document=False)
+    staged = controller._jobs[job].future.result(timeout=10)
+    target = controller.session.store.pages_dir / staged[-1].entry_id
+    if fault == "cancel":
+        controller.cancel_job(job)
+    elif fault == "missing_thumb":
+        staged[-1].thumb_path.unlink()
+    else:
+        target.mkdir()
+        (target / "marker").write_bytes(b"occupied")
+    event = terminal(finish(controller), job)
+    assert event.kind == ("cancelled" if fault == "cancel" else "error")
+    assert [entry.entry_id for entry in controller.session.entries] == [before]
+    assert not (controller.session.store.pages_dir / staged[0].entry_id).exists()
+    if fault == "occupied_target":
+        assert (target / "marker").read_bytes() == b"occupied"
+    assert not list((controller.state_dir / "jobs").iterdir())
+    retry = controller.import_paths(sources, detect_document=False)
+    assert terminal(finish(controller), retry).kind == "completed"
+    assert [e.name for e in controller.session.entries] == ["page-0", "scan-0.png", "scan-1.png"]
 
 
 def test_images_export_reorder_before_poll_preserves_previous_target(controller):
@@ -714,8 +861,10 @@ def test_images_export_reorder_before_poll_preserves_previous_target(controller)
     assert (output / "page_00001.png").read_bytes() == original
 
 
-def test_failed_retake_restores_source_committed_pixels_and_recipe(controller, processor, monkeypatch):
-    identity, = add(controller)
+def test_failed_retake_restores_source_committed_pixels_and_recipe(
+    controller, processor, monkeypatch
+):
+    (identity,) = add(controller)
     controller.set_stage_recipe(identity, PageProcessingRequest(shadow_strength=0.3))
     controller.process_pages([identity])
     finish(controller)
@@ -747,8 +896,10 @@ def legacy_sidecar(controller, identity, *, recipe=None, ratio=None, stale=False
     source = [str(path), stat.st_size, stat.st_mtime_ns + int(stale)]
     payload = {"schemaVersion": 1, "pages": {}, "splits": {}}
     if recipe is not None:
-        payload["pages"][identity] = {"source": source,
-                                      "recipe": ProcessingRecipe.from_request(recipe).to_payload()}
+        payload["pages"][identity] = {
+            "source": source,
+            "recipe": ProcessingRecipe.from_request(recipe).to_payload(),
+        }
     if ratio is not None:
         payload["splits"][identity] = {"source": source, "revision": 0, "ratio": ratio}
     # Capture the stamp after the last save, as the legacy app does.
@@ -761,9 +912,12 @@ def legacy_sidecar(controller, identity, *, recipe=None, ratio=None, stale=False
 def test_legacy_manual_draft_migrates_without_changing_sidecar(controllers):
     create, _root = controllers
     controller = create()
-    identity, = add(controller)
-    recipe = PageProcessingRequest(deskew_method="manual", deskew_angle_degrees=3,
-                                    preprocess_settings=PreprocessSettings(contrast=1.3))
+    (identity,) = add(controller)
+    recipe = PageProcessingRequest(
+        deskew_method="manual",
+        deskew_angle_degrees=3,
+        preprocess_settings=PreprocessSettings(contrast=1.3),
+    )
     legacy = legacy_sidecar(controller, identity, recipe=recipe)
     restored = create()
     assert restored.drafts_path.name == "application_drafts.json"
@@ -783,7 +937,7 @@ def test_legacy_manual_draft_migrates_without_changing_sidecar(controllers):
 def test_legacy_split_only_survives_restarts_and_blocks_export_until_applied(controllers):
     create, _root = controllers
     controller = create()
-    identity, = add(controller)
+    (identity,) = add(controller)
     legacy = legacy_sidecar(controller, identity, ratio=0.3)
     restored = create()
     assert restored.pending_splits == {identity: 0.3}
@@ -802,8 +956,10 @@ def test_legacy_split_only_survives_restarts_and_blocks_export_until_applied(con
 def test_unverified_legacy_source_is_retained_and_requires_explicit_review(controllers):
     create, _root = controllers
     controller = create()
-    identity, = add(controller)
-    legacy = legacy_sidecar(controller, identity, recipe=PageProcessingRequest(deskew_angle_degrees=4), stale=True)
+    (identity,) = add(controller)
+    legacy = legacy_sidecar(
+        controller, identity, recipe=PageProcessingRequest(deskew_angle_degrees=4), stale=True
+    )
     restored = create()
     assert identity not in restored.drafts
     assert identity in restored.legacy_recovery
@@ -820,7 +976,7 @@ def test_unverified_legacy_source_is_retained_and_requires_explicit_review(contr
 def test_new_service_recipe_wins_legacy_conflict_without_losing_either(controllers):
     create, _root = controllers
     controller = create()
-    identity, = add(controller)
+    (identity,) = add(controller)
     controller.set_stage_recipe(identity, PageProcessingRequest(shadow_strength=0.8))
     legacy = legacy_sidecar(controller, identity, recipe=PageProcessingRequest(shadow_strength=0.3))
     restored = create()
@@ -847,7 +1003,7 @@ def test_corrupt_legacy_file_is_never_overwritten_or_silently_ignored(controller
 
 
 def test_processing_source_with_baked_crop_retains_its_crop_metadata(controller, processor):
-    identity, = add(controller)
+    (identity,) = add(controller)
     entry = controller.entry(identity)
     entry.crop_state = "applied"
     entry.detected_backend = "baked-source"
@@ -861,7 +1017,7 @@ def test_processing_source_with_baked_crop_retains_its_crop_metadata(controller,
 def test_set_split_ratio_persists_without_invisible_permanent_gate(controllers):
     create, _root = controllers
     controller = create()
-    identity, = add(controller)
+    (identity,) = add(controller)
     controller.set_split_ratio(identity, 0.4)
     assert controller.pending_splits == {identity: 0.4}
     assert not controller.can_export and not controller.busy
@@ -876,8 +1032,10 @@ def test_set_split_ratio_persists_without_invisible_permanent_gate(controllers):
 def test_legacy_archive_is_exact_and_details_are_detached(controllers):
     create, _root = controllers
     controller = create()
-    identity, = add(controller)
-    legacy = legacy_sidecar(controller, identity, recipe=PageProcessingRequest(deskew_angle_degrees=4), stale=True)
+    (identity,) = add(controller)
+    legacy = legacy_sidecar(
+        controller, identity, recipe=PageProcessingRequest(deskew_angle_degrees=4), stale=True
+    )
     restored = create()
     details = restored.legacy_recovery_details()
     assert details["path"] == str(restored.legacy_drafts_path)
@@ -893,7 +1051,7 @@ def test_legacy_archive_is_exact_and_details_are_detached(controllers):
 
 
 def test_split_position_change_invalidates_inflight_split_and_persists(controller):
-    source, = add(controller)
+    (source,) = add(controller)
     controller.set_split_position(source, 0.3)
     job = controller.split_page(source, 0.3)
     controller._jobs[job].future.result(timeout=5)
@@ -908,8 +1066,10 @@ def test_split_position_change_invalidates_inflight_split_and_persists(controlle
     assert controller.can_export
 
 
-def test_undo_after_commit_restores_recipe_as_durable_draft_without_replacing_pixels(controller, processor):
-    identity, = add(controller)
+def test_undo_after_commit_restores_recipe_as_durable_draft_without_replacing_pixels(
+    controller, processor
+):
+    (identity,) = add(controller)
     baseline = controller.recipe(identity)
     controller.set_stage_recipe(identity, replace(baseline, shadow_strength=0.3))
     job = controller.process_pages([identity])
@@ -926,7 +1086,9 @@ def test_undo_after_commit_restores_recipe_as_durable_draft_without_replacing_pi
     assert entry.committed_processing == committed
     np.testing.assert_array_equal(entry.current_image, pixels)
     saved = json.loads(controller.drafts_path.read_text(encoding="utf-8"))
-    assert ProcessingRecipe.from_payload(saved["pages"][identity]["recipe"]).to_request() == baseline
+    assert (
+        ProcessingRecipe.from_payload(saved["pages"][identity]["recipe"]).to_request() == baseline
+    )
     assert any(event.kind == "document" and event.result == identity for event in controller.poll())
     assert not controller.can_undo(identity)
     assert not controller.undo_edit(identity)
@@ -939,7 +1101,7 @@ def test_undo_after_commit_restores_recipe_as_durable_draft_without_replacing_pi
 
 
 def test_processing_and_automatic_reruns_do_not_create_undo_steps(controller, processor):
-    identity, = add(controller)
+    (identity,) = add(controller)
     for automatic in (True, False, True):
         job = controller.process_pages([identity], automatic=automatic)
         assert terminal(finish(controller), job).kind == "completed"
@@ -956,9 +1118,11 @@ def test_processing_and_automatic_reruns_do_not_create_undo_steps(controller, pr
 
 
 def test_undo_reset_and_disable_preserves_other_stages_and_detaches_settings(controller):
-    identity, = add(controller)
+    (identity,) = add(controller)
     request = PageProcessingRequest(
-        deskew_method="manual", deskew_angle_degrees=3, shadow_strength=0.3,
+        deskew_method="manual",
+        deskew_angle_degrees=3,
+        shadow_strength=0.3,
         preprocess_settings=PreprocessSettings(contrast=1.2),
     )
     controller.set_stage_recipe(identity, request)
@@ -1016,7 +1180,7 @@ def test_undo_retains_only_the_last_50_changed_edits_per_page(controller):
 
 
 def test_undo_restores_recipe_and_split_marker_together_without_spurious_drafts(controller):
-    identity, = add(controller)
+    (identity,) = add(controller)
     controller.set_split_position(identity, 0.3)
     controller.set_stage_recipe(identity, PageProcessingRequest(shadow_strength=0.4))
     controller.set_split_ratio(identity, 0.7)
@@ -1036,7 +1200,9 @@ def test_undo_restores_recipe_and_split_marker_together_without_spurious_drafts(
 def test_discard_undo_restores_latest_recipe_and_split_once_per_page(controller):
     first, second = add(controller, 2)
     baseline = PageProcessingRequest(
-        deskew_method="manual", deskew_angle_degrees=3, shadow_strength=0.3,
+        deskew_method="manual",
+        deskew_angle_degrees=3,
+        shadow_strength=0.3,
         preprocess_settings=PreprocessSettings(contrast=1.2),
     )
     controller.set_stage_recipe(first, baseline)
@@ -1049,8 +1215,10 @@ def test_discard_undo_restores_latest_recipe_and_split_once_per_page(controller)
 
     controller.discard_drafts([second, first, first])
     assert not controller.drafts and not controller.pending_splits and controller.can_export
-    assert all(len(controller._edit_history[identity]) == len(previous[identity]) + 1
-               for identity in (first, second))
+    assert all(
+        len(controller._edit_history[identity]) == len(previous[identity]) + 1
+        for identity in (first, second)
+    )
     second_history, second_version = controller._edit_history[second], controller._versions[second]
     assert controller.undo_edit(first)
     assert controller.recipe(first) == latest and first in controller.drafts
@@ -1089,7 +1257,7 @@ def test_discard_without_recipe_or_split_changes_adds_no_undo_step(controller, p
 
 
 def test_discard_matching_recipe_draft_is_undoable(controller):
-    identity, = add(controller)
+    (identity,) = add(controller)
     controller.set_stage_recipe(identity, controller.recipe(identity))
     controller.discard_drafts([identity])
     assert not controller.drafts and controller.can_export
@@ -1102,7 +1270,7 @@ def test_discard_matching_recipe_draft_is_undoable(controller):
 
 
 def test_discard_split_only_is_undoable_without_creating_a_recipe_draft(controller):
-    identity, = add(controller)
+    (identity,) = add(controller)
     controller.set_split_position(identity, 0.4)
     controller.discard_changes([identity])
     assert not controller.pending_splits and controller.can_export
@@ -1116,11 +1284,17 @@ def test_discard_split_only_is_undoable_without_creating_a_recipe_draft(controll
 
 @pytest.mark.parametrize("failure", ["draft_save", "manifest_after_save"])
 def test_failed_batch_discard_restores_all_pending_state_guards_and_history(
-    controller, monkeypatch, failure,
+    controller,
+    monkeypatch,
+    failure,
 ):
     first, second = add(controller, 2)
-    controller.set_stage_recipe(first, PageProcessingRequest(deskew_method="manual", deskew_angle_degrees=3))
-    controller.set_stage_recipe(first, PageProcessingRequest(deskew_method="manual", deskew_angle_degrees=4))
+    controller.set_stage_recipe(
+        first, PageProcessingRequest(deskew_method="manual", deskew_angle_degrees=3)
+    )
+    controller.set_stage_recipe(
+        first, PageProcessingRequest(deskew_method="manual", deskew_angle_degrees=4)
+    )
     controller.set_stage_recipe(second, PageProcessingRequest(shadow_strength=0.7))
     controller.set_split_position(first, 0.4)
     controller.errors[first] = "first failure"
@@ -1164,7 +1338,10 @@ def test_failed_batch_discard_restores_all_pending_state_guards_and_history(
 
 @pytest.mark.parametrize("old_fails", [False, True])
 def test_undo_invalidates_running_processing_and_rejects_its_pixels_or_error(
-    controller, processor, monkeypatch, old_fails,
+    controller,
+    processor,
+    monkeypatch,
+    old_fails,
 ):
     fake, _calls = processor
     started, release = threading.Event(), threading.Event()
@@ -1177,7 +1354,7 @@ def test_undo_invalidates_running_processing_and_rejects_its_pixels_or_error(
         return fake(pixels, request)
 
     monkeypatch.setattr(service, "process_document_page", gated)
-    identity, = add(controller)
+    (identity,) = add(controller)
     pixels = controller.entry(identity).current_image.copy()
     controller.set_stage_recipe(identity, PageProcessingRequest(shadow_strength=0.2))
     job = controller.process_pages([identity])
@@ -1197,7 +1374,7 @@ def test_undo_invalidates_running_processing_and_rejects_its_pixels_or_error(
 
 
 def test_undo_split_position_rejects_prepared_split_publication(controller):
-    identity, = add(controller)
+    (identity,) = add(controller)
     controller.set_split_position(identity, 0.3)
     job = controller.split_page(identity, 0.3)
     controller._jobs[job].future.result(timeout=5)
@@ -1223,7 +1400,7 @@ def test_undo_one_page_still_publishes_other_page_in_processing_batch(controller
 
 
 def test_failed_undo_does_not_invalidate_prepared_processing(controller, processor, monkeypatch):
-    identity, = add(controller)
+    (identity,) = add(controller)
     controller.set_stage_recipe(identity, PageProcessingRequest(shadow_strength=0.3))
     history = controller._edit_history.copy()
     job = controller.process_pages([identity])
@@ -1249,7 +1426,7 @@ def test_failed_undo_does_not_invalidate_prepared_processing(controller, process
 
 
 def test_undo_rejects_prepared_export_and_preserves_existing_target(controller, processor):
-    identity, = add(controller)
+    (identity,) = add(controller)
     controller.set_stage_recipe(identity, PageProcessingRequest(shadow_strength=0.3))
     controller.process_pages([identity])
     finish(controller)
@@ -1267,7 +1444,8 @@ def test_undo_rejects_prepared_export_and_preserves_existing_target(controller, 
 def test_structural_edits_clear_only_the_affected_page_undo_history(controller, mutation):
     identity, other = add(controller, 2)
     request = PageProcessingRequest(
-        perspective_points=((0, 0), (39, 0), (39, 23), (0, 23)), shadow_strength=0.3,
+        perspective_points=((0, 0), (39, 0), (39, 23), (0, 23)),
+        shadow_strength=0.3,
     )
     controller.set_stage_recipe(identity, request)
     controller.set_stage_recipe(other, PageProcessingRequest(shadow_strength=0.8))
@@ -1276,7 +1454,9 @@ def test_structural_edits_clear_only_the_affected_page_undo_history(controller, 
         controller.replace_source(identity, image(210, width=60))
         assert controller.recipe(identity).perspective_points is None
         assert not controller.pending_splits
-        controller.set_stage_recipe(identity, replace(controller.recipe(identity), shadow_strength=0.6))
+        controller.set_stage_recipe(
+            identity, replace(controller.recipe(identity), shadow_strength=0.6)
+        )
         assert controller.undo_edit(identity)
         assert controller.recipe(identity).shadow_strength == 0.3
         assert controller.recipe(identity).perspective_points is None
@@ -1293,10 +1473,13 @@ def test_structural_edits_clear_only_the_affected_page_undo_history(controller, 
 
 
 def test_undo_refuses_history_when_source_changes_outside_controller(controller):
-    identity, = add(controller)
-    controller.set_stage_recipe(identity, PageProcessingRequest(
-        perspective_points=((0, 0), (39, 0), (39, 23), (0, 23)),
-    ))
+    (identity,) = add(controller)
+    controller.set_stage_recipe(
+        identity,
+        PageProcessingRequest(
+            perspective_points=((0, 0), (39, 0), (39, 23), (0, 23)),
+        ),
+    )
     assert imwrite_unicode(controller.entry(identity).original_path, image(210, width=60))
     assert not controller.can_undo(identity)
     assert identity not in controller._edit_history
@@ -1306,7 +1489,7 @@ def test_undo_refuses_history_when_source_changes_outside_controller(controller)
 def test_undo_history_is_session_only_but_restored_edit_is_persisted(controllers, processor):
     create, _root = controllers
     controller = create()
-    identity, = add(controller)
+    (identity,) = add(controller)
     controller.set_stage_recipe(identity, PageProcessingRequest(shadow_strength=0.3))
     controller.set_stage_recipe(identity, PageProcessingRequest(shadow_strength=0.8))
     controller.process_pages([identity])
@@ -1327,12 +1510,20 @@ def test_undo_history_is_session_only_but_restored_edit_is_persisted(controllers
 @pytest.mark.parametrize("operation", ["recipe", "reset", "disable", "split", "undo", "replace"])
 @pytest.mark.parametrize("failure", ["draft_save", "manifest_after_save"])
 def test_failed_edit_preserves_undo_history_state_and_durable_recovery(
-    controller, monkeypatch, operation, failure,
+    controller,
+    monkeypatch,
+    operation,
+    failure,
 ):
-    identity, = add(controller)
-    controller.set_stage_recipe(identity, PageProcessingRequest(
-        deskew_method="manual", deskew_angle_degrees=3, shadow_strength=0.3,
-    ))
+    (identity,) = add(controller)
+    controller.set_stage_recipe(
+        identity,
+        PageProcessingRequest(
+            deskew_method="manual",
+            deskew_angle_degrees=3,
+            shadow_strength=0.3,
+        ),
+    )
     controller.set_split_position(identity, 0.4)
     controller.errors[identity] = "previous failure"
     controller.save()
@@ -1358,7 +1549,9 @@ def test_failed_edit_preserves_undo_history_state_and_durable_recovery(
 
     monkeypatch.setattr(owner, name, fail_once)
     actions = {
-        "recipe": lambda: controller.set_stage_recipe(identity, PageProcessingRequest(shadow_strength=0.8)),
+        "recipe": lambda: controller.set_stage_recipe(
+            identity, PageProcessingRequest(shadow_strength=0.8)
+        ),
         "reset": lambda: controller.reset_stage(identity, "deskew"),
         "disable": lambda: controller.disable_stage(identity, "deskew"),
         "split": lambda: controller.set_split_position(identity, 0.7),
@@ -1381,7 +1574,7 @@ def test_failed_edit_preserves_undo_history_state_and_durable_recovery(
 
 
 def test_failed_split_publication_preserves_undo_history(controller, monkeypatch):
-    identity, = add(controller)
+    (identity,) = add(controller)
     controller.set_stage_recipe(identity, PageProcessingRequest(shadow_strength=0.3))
     controller.set_split_position(identity, 0.4)
     history = controller._edit_history.copy()
@@ -1404,7 +1597,9 @@ def test_failed_split_publication_preserves_undo_history(controller, monkeypatch
     assert not controller.pending_splits
 
 
-@pytest.mark.parametrize("gate", ["no_pages", "busy", "drafts", "errors", "pending_splits", "legacy_recovery", "closed"])
+@pytest.mark.parametrize(
+    "gate", ["no_pages", "busy", "drafts", "errors", "pending_splits", "legacy_recovery", "closed"]
+)
 def test_export_blockers_report_each_actual_gate_and_exports_stay_guarded(controller, gate):
     identity = None if gate == "no_pages" else add(controller)[0]
     if gate == "busy":
@@ -1425,7 +1620,9 @@ def test_export_blockers_report_each_actual_gate_and_exports_stay_guarded(contro
     assert len(issues) == 1
     assert isinstance(issues[0], ExportBlocker)
     assert issues[0].code == gate and issues[0].message
-    assert issues[0].entry_id == (identity if gate in {"drafts", "errors", "pending_splits", "legacy_recovery"} else None)
+    assert issues[0].entry_id == (
+        identity if gate in {"drafts", "errors", "pending_splits", "legacy_recovery"} else None
+    )
     assert not controller.can_export
     if gate == "errors":
         assert "disk full" in issues[0].message
@@ -1444,7 +1641,10 @@ def test_export_blockers_include_all_issues_and_are_detached_and_immutable(contr
     controller.legacy_recovery["sidecar"] = {"reason": "corrupt"}
     issues = controller.export_blockers()
     assert {(issue.code, issue.entry_id) for issue in issues} == {
-        ("drafts", first), ("errors", second), ("pending_splits", second), ("legacy_recovery", None),
+        ("drafts", first),
+        ("errors", second),
+        ("pending_splits", second),
+        ("legacy_recovery", None),
     }
     with pytest.raises(FrozenInstanceError):
         issues[0].message = "changed"
@@ -1456,7 +1656,7 @@ def test_export_blockers_include_all_issues_and_are_detached_and_immutable(contr
 
 
 def test_can_export_uses_direct_guards_without_constructing_export_issues(controller, monkeypatch):
-    identity, = add(controller)
+    (identity,) = add(controller)
 
     def unexpected_issue_construction():
         pytest.fail("can_export must not construct or sort detailed export issues")
@@ -1472,7 +1672,7 @@ def test_can_export_uses_direct_guards_without_constructing_export_issues(contro
 def test_export_blockers_report_closing_before_worker_release(controllers, processor, monkeypatch):
     create, _root = controllers
     controller = create()
-    identity, = add(controller)
+    (identity,) = add(controller)
     fake, _calls = processor
     started, release = threading.Event(), threading.Event()
 

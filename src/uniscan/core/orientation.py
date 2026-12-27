@@ -38,6 +38,12 @@ class _LayoutEvidence:
     line_count: int
 
 
+def validate_manual_rotation(angle: int) -> int:
+    if type(angle) is not int or angle not in (0, 90, 180, 270):
+        raise ValueError("Manual rotation must be 0, 90, 180 or 270 degrees clockwise.")
+    return angle
+
+
 def rotate_right_angle(image: np.ndarray, angle_degrees: int) -> np.ndarray:
     normalized = angle_degrees % 360
     if normalized == 0:

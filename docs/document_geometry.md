@@ -128,14 +128,14 @@ Batch conversion separates input rasterization from output geometry:
 
 - `--input-pdf-dpi` controls how input PDF pages are rasterized and therefore their captured detail
   and memory cost;
-- `--output-pdf-dpi` controls A4/Letter pixel dimensions and the physical DPI written during PDF
+- `--output-pdf-dpi` controls A5/A4/Letter pixel dimensions and the physical DPI written during PDF
   export;
 - the legacy `--pdf-dpi` supplies either role when its role-specific option is omitted.
 
 Both DPI values default to 300 and must be at least 72. `--max-input-pixels` defaults to
 150,000,000 pixels and is enforced separately for every raster image, TIFF frame, and rendered PDF
 page. PDF allocation is checked using PDFium's rounded-up render dimensions; an oversized page
-fails before rendering instead of being silently downsampled. A4/Letter layout also refuses an
+fails before rendering instead of being silently downsampled. A5/A4/Letter layout also refuses an
 output canvas above 150,000,000 pixels before allocating it.
 
 The batch JSON report uses schema version 6. It records `inputPdfDpi`, `outputPdfDpi`,

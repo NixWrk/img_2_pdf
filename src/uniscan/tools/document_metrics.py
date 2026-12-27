@@ -48,9 +48,7 @@ def _ssim_gray(reference: np.ndarray, candidate: np.ndarray) -> float:
     mu_y = cv2.GaussianBlur(y, (11, 11), 1.5, borderType=cv2.BORDER_REFLECT)
     sigma_x = cv2.GaussianBlur(x * x, (11, 11), 1.5, borderType=cv2.BORDER_REFLECT) - mu_x**2
     sigma_y = cv2.GaussianBlur(y * y, (11, 11), 1.5, borderType=cv2.BORDER_REFLECT) - mu_y**2
-    sigma_xy = (
-        cv2.GaussianBlur(x * y, (11, 11), 1.5, borderType=cv2.BORDER_REFLECT) - mu_x * mu_y
-    )
+    sigma_xy = cv2.GaussianBlur(x * y, (11, 11), 1.5, borderType=cv2.BORDER_REFLECT) - mu_x * mu_y
     c1 = 0.01**2
     c2 = 0.03**2
     denominator = (mu_x**2 + mu_y**2 + c1) * (sigma_x + sigma_y + c2)

@@ -32,7 +32,11 @@ from PySide6.QtWidgets import (
 
 from uniscan.application.camera_capture import CameraCapture
 from uniscan.application.controller import ApplicationController
-from uniscan.ui import qt_capture
+from uniscan.core.cleanup import DESPECKLE_CONSERVATIVE, DESPECKLE_NORMAL
+from uniscan.core.preprocess import PreprocessSettings
+from uniscan.core.processing import process_document_page
+from uniscan.io.loaders import imwrite_unicode
+from uniscan.ui import qt_app, qt_capture
 from uniscan.ui.qt_app import UniScanWindow
 
 
@@ -112,6 +116,14 @@ def make_window(application, tmp_path_factory, monkeypatch):
         return window, controller, [entry.entry_id for entry in entries]
 
     yield create
+
+    # A failed assertion can leave a batch awaiting retry. Record the real
+    # close prompt, then let offscreen cleanup finish without a modal dialog.
+    def discard_on_close(parent, title, *_args):
+        warnings.append((title, parent.capture.status_label.text()))
+        return QMessageBox.StandardButton.Discard
+
+    monkeypatch.setattr(QMessageBox, "question", discard_on_close)
     for controller, window in reversed(owned):
         if window is not None:
             # Individual tests explicitly exercise edit flushing. Do not launch
@@ -207,6 +219,152 @@ def test_empty_workspace_constructs_without_acquiring_hardware(make_window):
     assert not controller.can_export
     assert controller.autosave_path.exists()
     assert not window.capture.service.snapshot().active
+
+
+def test_automatic_processing_follows_each_import_job_not_the_latest_checkbox(
+    make_window, monkeypatch
+):
+    window, controller, _ = make_window(0)
+    window._poll_timer.stop()
+    pixels = np.full((81, 103, 3), 202, np.uint8)
+    paths = [controller.state_dir / f"photo-{index}.png" for index in range(3)]
+    for path in paths:
+        assert imwrite_unicode(path, pixels)
+
+    window.automatic_new.setChecked(True)
+    window._import_paths(paths[:2])
+    monkeypatch.setattr(window.capture, "_capture", lambda *_args: None)
+    window.capture.capture_burst_button.clicked.emit()
+    window.automatic_new.setChecked(False)
+    window.capture._deliver_pages([("Burst A", pixels), ("Burst B", pixels)])
+    burst_job = window.capture._delivery_job
+    assert burst_job in window._automatic_imports, window.capture.status_label.text()
+    window._import_paths(paths[2:])
+    window._add_new_images([("Pasted", pixels)])
+
+    def published_and_processed():
+        # Import failures belong to the capture acknowledgement, not page errors.
+        if burst_job in controller.job_ids:
+            return False
+        assert not window.capture.has_pending_delivery, window.capture.status_label.text()
+        return not controller.busy
+
+    wait_until(published_and_processed, window=window, timeout=40)
+    assert not controller.errors and not controller.drafts
+    entries = {page.name: page for page in controller.session.entries}
+    for name in ("photo-0.png", "photo-1.png", "Burst A", "Burst B"):
+        assert entries[name].committed_processing is not None
+    for name in ("photo-2.png", "Pasted"):
+        assert entries[name].committed_processing is None
+
+    window._import_paths([paths[2]])
+    window.automatic_new.setChecked(True)
+    finish_processing(window, controller)
+    assert len(controller.session.entries) == 7
+    assert controller.session.entries[-1].committed_processing is None
+    assert not window._automatic_imports
+
+
+def test_result_compare_reads_original_and_published_pixels_or_renders_one_draft(
+    make_window, monkeypatch
+):
+    window, controller, (identity,) = make_window(1)
+    page = controller.entry(identity)
+    original = page.original_image.copy()
+    request = replace(
+        controller.recipe(identity),
+        perspective_points=((20, 20), (279, 20), (279, 175), (20, 175)),
+        manual_rotation_degrees=90,
+    )
+    controller.set_stage_recipe(identity, request)
+    controller.process_pages([identity])
+    finish_processing(window, controller)
+    wait_until(lambda: not window.preview_note.text(), window=window)
+    assert original.shape != page.current_image.shape
+
+    calls = []
+
+    def trace(source, recipe):
+        calls.append(recipe.postprocess_name)
+        return process_document_page(source, recipe)
+
+    monkeypatch.setattr(qt_app, "process_document_page", trace)
+    assert window.compare.isVisible()
+    window.compare.click()
+    wait_until(lambda: not window.preview_note.text(), window=window)
+    assert window.view_mode.currentText() == "Compare"
+    assert window.before_caption.text() == "Original"
+    assert window.after_caption.text() == "Result"
+    assert window.before.isVisible() and window.after.isVisible()
+    assert window.before.mode == "view"
+    np.testing.assert_allclose(
+        window.before.corners, np.asarray(request.perspective_points) / (300, 200)
+    )
+    np.testing.assert_array_equal(window.before._source, original)
+    np.testing.assert_array_equal(window.after._source, page.current_image)
+    assert calls == []
+
+    draft = replace(request, postprocess_name="Grayscale", page_layout="a4", page_dpi=72)
+    controller.set_stage_recipe(identity, draft)
+    window._poll()
+    wait_until(lambda: not window.preview_note.text(), window=window)
+    expected = process_document_page(original, draft).image
+    if expected.ndim == 2:
+        expected = np.repeat(expected[:, :, None], 3, axis=2)
+    assert window.after_caption.text() == "Draft result"
+    np.testing.assert_array_equal(window.before._source, original)
+    np.testing.assert_array_equal(window.after._source, expected)
+    assert calls == ["Grayscale"]
+    window.view_mode.setCurrentText("Stage input")
+    wait_until(lambda: not window.preview_note.text(), window=window)
+    assert window.after.isHidden()
+    np.testing.assert_array_equal(window.before._source, original)
+    assert calls == ["Grayscale"]
+
+
+@pytest.mark.parametrize(
+    "label,key", [("Light", DESPECKLE_CONSERVATIVE), ("Medium", DESPECKLE_NORMAL)]
+)
+def test_cleanup_despeckle_round_trips_core_strength_and_allows_export(make_window, label, key):
+    window, controller, (identity,) = make_window(1)
+    window.correct_page.click()
+    select_stage(window, "Cleanup")
+    window.advanced_toggle.click()
+    form_field(window.stage_advanced_form, "Despeckle").setCurrentText(label)
+    finish_processing(window, controller)
+    assert controller.recipe(identity).preprocess_settings.despeckle_strength == key
+    assert controller.can_export
+    select_stage(window, "Result")
+    select_stage(window, "Cleanup")
+    assert form_field(window.stage_advanced_form, "Despeckle").currentText() == label
+
+
+@pytest.mark.parametrize(
+    "label,key", [("Light", DESPECKLE_CONSERVATIVE), ("Medium", DESPECKLE_NORMAL)]
+)
+def test_legacy_despeckle_draft_previews_and_retries_without_editing_on_open(
+    make_window, label, key
+):
+    window, controller, (identity,) = make_window(1)
+    settings = PreprocessSettings(contrast=1.3, despeckle_strength=label.lower())
+    controller.set_stage_recipe(
+        identity, replace(controller.recipe(identity), preprocess_settings=settings)
+    )
+    window._activate_document(controller.retry_recovery)
+    loaded = controller.recipe(identity)
+    wait_until(lambda: not window.preview_note.text(), window=window)
+    window.correct_page.click()
+    select_stage(window, "Cleanup")
+    window.advanced_toggle.click()
+    assert form_field(window.stage_advanced_form, "Despeckle").currentText() == label
+    assert controller.recipe(identity) == loaded
+    assert not controller.busy and not controller.can_export
+    window.retry.click()
+    finish_processing(window, controller)
+    assert controller.recipe(identity).preprocess_settings == replace(
+        settings, despeckle_strength=key
+    )
+    assert controller.can_export
 
 
 @pytest.mark.parametrize(
@@ -539,9 +697,12 @@ def test_multiselect_process_and_explicit_batch_source(make_window, monkeypatch)
     select_page(window, ids[0])
     select_stage(window, "Deskew")
     second = window.pages.item(1)
-    QTest.mouseClick(window.pages.viewport(), Qt.MouseButton.LeftButton,
-                     Qt.KeyboardModifier.ControlModifier,
-                     pos=window.pages.visualItemRect(second).center())
+    QTest.mouseClick(
+        window.pages.viewport(),
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.ControlModifier,
+        pos=window.pages.visualItemRect(second).center(),
+    )
     assert set(window._selected_ids) == set(ids[:2])
     assert not window.stage_controls.isEnabled()
     assert window.batch_process.isEnabled()
@@ -564,7 +725,7 @@ def test_recalculate_reset_and_undo_have_separate_meanings(make_window, monkeypa
     window, controller, ids = make_window(2, custom_middle=True)
     select_page(window, ids[1])
     select_stage(window, "Deskew")
-    controller.set_stage_recipe(ids[1], replace(controller.recipe(ids[1]), shadow_strength=.7))
+    controller.set_stage_recipe(ids[1], replace(controller.recipe(ids[1]), shadow_strength=0.7))
     window._recalculate_stage()
     finish_processing(window, controller)
     baseline = controller.recipe(ids[1])
@@ -578,7 +739,7 @@ def test_recalculate_reset_and_undo_have_separate_meanings(make_window, monkeypa
     finish_processing(window, controller)
     assert controller.recipe(ids[1]).deskew_method == "hybrid"
     assert controller.recipe(ids[1]).deskew_angle_degrees is None
-    assert controller.recipe(ids[1]).shadow_strength == .7
+    assert controller.recipe(ids[1]).shadow_strength == 0.7
     assert window.undo_button.isEnabled()
     window._undo_edit()
     finish_processing(window, controller)
@@ -587,11 +748,13 @@ def test_recalculate_reset_and_undo_have_separate_meanings(make_window, monkeypa
 
 def test_export_issue_opens_hidden_page_and_split_undo_needs_no_processing(make_window):
     window, controller, ids = make_window(2)
-    controller.set_split_position(ids[0], .62)
+    controller.set_split_position(ids[0], 0.62)
     window._poll()
     window.filter.setCurrentIndex(1)
-    assert all(window.pages.item(i).data(Qt.ItemDataRole.UserRole) != ids[0]
-               for i in range(window.pages.count()))
+    assert all(
+        window.pages.item(i).data(Qt.ItemDataRole.UserRole) != ids[0]
+        for i in range(window.pages.count())
+    )
     issue = next(issue for issue in controller.export_blockers() if issue.code == "pending_splits")
     assert "Export paused" in window.export_status.text()
     assert window._focus_export_issue(issue)
@@ -663,7 +826,9 @@ def test_failed_retake_cannot_be_redirected_or_closed_silently(make_window, monk
     select_page(window, ids[0])
     window._retake()
     publish = controller.replace_source
-    monkeypatch.setattr(controller, "replace_source", lambda *_args: (_ for _ in ()).throw(RuntimeError("blocked")))
+    monkeypatch.setattr(
+        controller, "replace_source", lambda *_args: (_ for _ in ()).throw(RuntimeError("blocked"))
+    )
     window.capture._deliver_pages([("retake", np.full((61, 83, 3), 170, dtype=np.uint8))])
     assert window.capture.has_pending_delivery
     window.tabs.setCurrentIndex(0)

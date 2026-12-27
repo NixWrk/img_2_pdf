@@ -3,24 +3,47 @@
 from __future__ import annotations
 
 import json
+import locale
+import os
 import struct
 import subprocess
 import sys
 import tempfile
 import zlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pypdfium2 as pdfium
 
 
+@contextmanager
+def _isolated_launch() -> Iterator[tuple[str, dict[str, str]]]:
+    # A portable launch must work outside the checkout, without its import path
+    # or the developer's saved session.
+    with tempfile.TemporaryDirectory(prefix="uniscan_launch_") as directory:
+        environment = os.environ.copy()
+        environment.pop("PYTHONPATH", None)
+        environment.pop("PYTHONHOME", None)
+        environment["UNISCAN_STATE_DIR"] = str(Path(directory) / "state")
+        yield directory, environment
+
+
 def _run(executable: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [str(executable), *args],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    with _isolated_launch() as (directory, environment):
+        return subprocess.run(
+            [str(executable), *args],
+            cwd=directory,
+            env=environment,
+            check=False,
+            capture_output=True,
+            text=True,
+            # A frozen interpreter can use the native Windows code page even
+            # when the test runner has PYTHONUTF8 set. Paths may contain Cyrillic.
+            encoding=locale.getencoding(),
+            errors="backslashreplace",
+            timeout=60,
+        )
 
 
 def _write_test_png(path: Path) -> None:
@@ -51,6 +74,28 @@ def _first_page_size(path: Path) -> tuple[float, float]:
             page.close()
     finally:
         document.close()
+
+
+def _check_docshadow_worker(executable: Path) -> None:
+    # The pinned dynamic-input model uses 256 x 256. Exercise the frozen
+    # executable's child entry point and binary pipes without importing UniScan.
+    size = 256
+    with _isolated_launch() as (directory, environment):
+        environment.pop("UNISCAN_DOCSHADOW_MODEL", None)
+        outcome = subprocess.run(
+            [str(executable), "--internal-docshadow-worker"],
+            cwd=directory,
+            input=bytes(3 * size * size * 4),
+            capture_output=True,
+            env=environment,
+            timeout=60,
+            check=False,
+        )
+    ready = struct.pack("<II", size, size) + b"\x00"
+    if outcome.returncode or not outcome.stdout.startswith(ready):
+        raise RuntimeError(outcome.stderr.decode(errors="replace") or "DocShadow worker failed")
+    if len(outcome.stdout) != len(ready) + size * size * 4:
+        raise RuntimeError("The frozen DocShadow worker returned an incomplete gain map")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -88,11 +133,22 @@ def main(argv: list[str] | None = None) -> int:
     if gui_runtime.returncode != 0 or not gui_report.get("ok"):
         print(json.dumps(gui_report, indent=2), file=sys.stderr)
         return 1
+    if not any(
+        check.get("name") == "gui-runtime"
+        and check.get("ok") is True
+        and "Qt" in check.get("detail", "")
+        for check in gui_report.get("checks", [])
+    ):
+        print("GUI doctor did not confirm a working Qt workspace", file=sys.stderr)
+        return 1
 
     help_result = _run(executable, "--help")
-    if help_result.returncode != 0 or "benchmark-geometry" not in help_result.stdout:
+    if help_result.returncode != 0 or not all(
+        option in help_result.stdout for option in ("--ui", "benchmark-geometry")
+    ):
         print(help_result.stderr or "frozen CLI is missing current commands", file=sys.stderr)
         return 1
+    _check_docshadow_worker(executable)
 
     with tempfile.TemporaryDirectory(prefix="uniscan_frozen_smoke_") as directory:
         root = Path(directory)

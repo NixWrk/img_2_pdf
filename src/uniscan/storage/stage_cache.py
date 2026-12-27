@@ -14,6 +14,7 @@ from zipfile import BadZipFile
 import cv2
 import numpy as np
 
+from uniscan.io.atomic import replace_staged
 from uniscan.io.loaders import imread_unicode
 
 
@@ -164,8 +165,8 @@ class ProcessingStageCache:
                     json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False),
                     encoding="utf-8",
                 )
-                os.replace(temporary_image, image_path)
-                os.replace(temporary_metadata, metadata_path)
+                replace_staged(temporary_image, image_path)
+                replace_staged(temporary_metadata, metadata_path)
             except (OSError, TypeError, ValueError):
                 return False
             finally:
@@ -196,7 +197,7 @@ class ProcessingStageCache:
                     raise ValueError("invalid backward map")
                 os.utime(map_path, None)
             except (OSError, ValueError, KeyError, EOFError, BadZipFile):
-                map_path.unlink(missing_ok=True)
+                self._discard_paths(map_path)
                 return None
         return np.ascontiguousarray(map_x), np.ascontiguousarray(map_y)
 
@@ -232,11 +233,11 @@ class ProcessingStageCache:
                     )
                     output.flush()
                     os.fsync(output.fileno())
-                os.replace(temporary, map_path)
+                replace_staged(temporary, map_path)
             except OSError:
                 return False
             finally:
-                temporary.unlink(missing_ok=True)
+                self._discard_paths(temporary)
             self._prune_locked()
         return True
 

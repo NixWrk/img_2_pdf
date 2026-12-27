@@ -27,7 +27,7 @@ jobs:
         shell: pwsh
         run: |
           python -m venv .venv
-          .\.venv\Scripts\python.exe -m pip install -e ".[dev,release]"
+          .\.venv\Scripts\python.exe -m pip install -e ".[dev,release,legacy-tk]"
 
       - name: Verify tag and version
         if: github.ref_type == 'tag'

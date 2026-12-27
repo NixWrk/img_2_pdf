@@ -20,13 +20,15 @@ dependencies = [
   "img2pdf>=0.5",
   "pypdfium2>=4.30,<5.12",
   "PySide6>=6.8,<7",
-  "customtkinter>=5.2,<6",
-  "tkinterdnd2>=0.6.2",
   # Runs the bundled UVDoc page rectifier on the CPU.
   "onnxruntime>=1.18",
 ]
 
 [project.optional-dependencies]
+legacy-tk = [
+  "customtkinter>=5.2,<6",
+  "tkinterdnd2>=0.6.2",
+]
 dev = [
   "pytest>=8.0",
   "pytest-cov>=5.0",

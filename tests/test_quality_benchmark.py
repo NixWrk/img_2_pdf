@@ -9,6 +9,7 @@ import numpy as np
 from uniscan.cli import main
 from uniscan.core.scanner_adapter import ScanOutput
 from uniscan.core.scanner_adapter import DETECTOR_BACKEND_CV_HYBRID
+from uniscan.io import imwrite_unicode
 from uniscan.tools.quality_benchmark import (
     run_quality_benchmark,
     validate_quality_baseline,
@@ -16,11 +17,11 @@ from uniscan.tools.quality_benchmark import (
 
 
 def _corpus(tmp_path):
-    corpus = tmp_path / "corpus"
+    corpus = tmp_path / "корпус"
     corpus.mkdir()
     image = np.full((100, 120, 3), 220, dtype=np.uint8)
     cv2.rectangle(image, (10, 15), (105, 90), (20, 20, 20), 2)
-    cv2.imwrite(str(corpus / "case.png"), image)
+    assert imwrite_unicode(corpus / "case.png", image)
     (corpus / "manifest.json").write_text(
         json.dumps(
             {

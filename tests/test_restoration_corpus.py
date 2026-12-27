@@ -17,7 +17,10 @@ def test_blur_controls_and_deterministic_provenance(tmp_path):
     assert manifest["task"] == "restoration"
     assert len(manifest["cases"]) == 6
     for case in manifest["cases"]:
-        source, reference = imread_unicode(first / case["input"]), imread_unicode(first / case["reference"])
+        source, reference = (
+            imread_unicode(first / case["input"]),
+            imread_unicode(first / case["reference"]),
+        )
         assert source.shape == reference.shape == (192, 256, 3)
         assert np.array_equal(source, reference) == (case["category"] in {"clean", "blank"})
         assert (first / case["input"]).read_bytes() == (second / case["input"]).read_bytes()
@@ -28,7 +31,9 @@ def test_blur_seed_changes_noise_only(tmp_path):
     generate_restoration_corpus(tmp_path / "b", seed=2)
     manifest = json.loads((tmp_path / "a/manifest.json").read_text())
     for case in manifest["cases"]:
-        same = (tmp_path / "a" / case["input"]).read_bytes() == (tmp_path / "b" / case["input"]).read_bytes()
+        same = (tmp_path / "a" / case["input"]).read_bytes() == (
+            tmp_path / "b" / case["input"]
+        ).read_bytes()
         assert same == (case["category"] != "blur-noise")
 
 

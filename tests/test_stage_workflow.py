@@ -21,19 +21,35 @@ from uniscan.ui.stage_workflow import (
 def configured_request():
     return PageProcessingRequest(
         perspective_points=((0, 0), (99, 0), (99, 79), (0, 79)),
-        orientation_method="90", dewarp_method="auto", deskew_method="manual",
-        deskew_angle_degrees=2.5, shadow_method="classical", lighting_diagnostics=True,
-        postprocess_name="Grayscale", preprocess_settings=PreprocessSettings(contrast=1.2),
-        page_layout="a4", page_dpi=150, page_margin_mm=7,
-        horizontal_alignment="right", vertical_alignment="bottom",
-        source_fingerprint="committed-source", recipe_migration_reason="legacy",
+        orientation_method="90",
+        dewarp_method="auto",
+        deskew_method="manual",
+        deskew_angle_degrees=2.5,
+        shadow_method="classical",
+        lighting_diagnostics=True,
+        postprocess_name="Grayscale",
+        preprocess_settings=PreprocessSettings(contrast=1.2),
+        page_layout="a4",
+        page_dpi=150,
+        page_margin_mm=7,
+        horizontal_alignment="right",
+        vertical_alignment="bottom",
+        source_fingerprint="committed-source",
+        recipe_migration_reason="legacy",
     )
 
 
 def test_stage_order_and_labels():
     assert STAGE_ORDER == (
-        "boundary", "spread", "orientation", "dewarp", "deskew", "lighting",
-        "cleanup", "layout", "result",
+        "boundary",
+        "spread",
+        "orientation",
+        "dewarp",
+        "deskew",
+        "lighting",
+        "cleanup",
+        "layout",
+        "result",
     )
     assert all(isinstance(stage, Stage) and stage.label for stage in STAGES)
 
@@ -133,13 +149,16 @@ def test_optional_manual_lighting_contract_is_discovered_not_required():
             override_stage_request(PageProcessingRequest(), {"shadow_strength": 0.8}, "lighting")
 
 
-@pytest.mark.parametrize("reason,applied,expected", [
-    ("already_upright", False, "not needed"),
-    ("ambiguous_text_axis", False, "rejected"),
-    (None, True, "applied"),
-    ("model_unavailable", False, "error"),
-    ("fallback:model_unavailable", True, "applied"),
-])
+@pytest.mark.parametrize(
+    "reason,applied,expected",
+    [
+        ("already_upright", False, "not needed"),
+        ("ambiguous_text_axis", False, "rejected"),
+        (None, True, "applied"),
+        ("model_unavailable", False, "error"),
+        ("fallback:model_unavailable", True, "applied"),
+    ],
+)
 def test_status_supports_dictionary_and_dataclass_evidence(reason, applied, expected):
     request = PageProcessingRequest(orientation_method="auto")
     evidence = OrientationDiagnostics("auto", applied, reason=reason)
@@ -155,8 +174,12 @@ def test_pending_error_edits_and_missing_evidence_have_explicit_precedence():
     assert stage_status("lighting", request).status == "pending"
     assert stage_status("lighting", request, {}).status == "pending"
     assert stage_status("lighting", request, pending=True, error="failed").status == "error"
-    assert stage_status("orientation", request, {"orientation": {"applied": True}},
-                        pending=True).status == "pending"
+    assert (
+        stage_status(
+            "orientation", request, {"orientation": {"applied": True}}, pending=True
+        ).status
+        == "pending"
+    )
     summaries = summarize_stage_statuses(request, edited_stages=("deskew",))
     assert summaries[STAGE_ORDER.index("deskew")].status == "edited"
     assert stage_status("orientation", PageProcessingRequest()).status == "off"

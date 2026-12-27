@@ -7,6 +7,7 @@ import hashlib
 import os
 import re
 import tempfile
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterable
@@ -14,12 +15,19 @@ from uuid import uuid4
 
 import numpy as np
 
+from uniscan.core.cleanup import DESPECKLE_CONSERVATIVE, DESPECKLE_NORMAL
 from uniscan.core.dewarp import DewarpModel, normalize_control_curves, normalize_control_points
 from uniscan.core.lighting import normalize_shadow_options
+from uniscan.core.orientation import validate_manual_rotation
 from uniscan.core.postprocess import POSTPROCESSING_OPTIONS
 from uniscan.core.preprocess import PreprocessSettings
-from uniscan.core.processing import PageProcessingDiagnostics, PageProcessingRequest
+from uniscan.core.processing import (
+    PageProcessingDiagnostics,
+    PageProcessingRequest,
+    process_document_page,
+)
 from uniscan.storage import PagePaths, PageStore
+from uniscan.io.atomic import replace_staged
 
 
 CROP_STATE_NONE = "none"
@@ -48,13 +56,28 @@ def _resolve_crop_state(
     return resolved
 
 
+def _automatic_proposal(contour, backend, crop_state, needs_review):
+    # Old applied metadata can describe a baked crop or contain manual corners
+    # under the original detector's name. Only a proposal is unambiguous.
+    if (
+        crop_state == CROP_STATE_PROPOSED
+        and not needs_review
+        and backend not in {"manual", "recipe"}
+        and contour is not None
+    ):
+        return np.array(contour, dtype=np.float32, copy=True)
+    return None
+
+
 @dataclass(slots=True, frozen=True)
 class ProcessingRecipe:
     """Serializable settings required to reproduce one committed page."""
 
     schema_version: int
     orientation_method: str
+    manual_rotation_degrees: int = field(default=0, kw_only=True)
     perspective_points: tuple[tuple[float, float], ...] | None
+    full_source_confirmed: bool = field(default=False, kw_only=True)
     deskew_method: str
     deskew_angle_degrees: float | None
     dewarp_method: str
@@ -88,13 +111,19 @@ class ProcessingRecipe:
         return cls(
             schema_version=PROCESSING_RECIPE_SCHEMA_VERSION,
             orientation_method=request.orientation_method,
+            manual_rotation_degrees=validate_manual_rotation(request.manual_rotation_degrees),
             perspective_points=(
                 tuple(
                     (float(x), float(y))
-                    for x, y in np.asarray(request.perspective_points, dtype=np.float64).reshape(4, 2)
+                    for x, y in np.asarray(request.perspective_points, dtype=np.float64).reshape(
+                        4, 2
+                    )
                 )
                 if request.perspective_points is not None
                 else None
+            ),
+            full_source_confirmed=(
+                request.full_source_confirmed is True and request.perspective_points is None
             ),
             deskew_method=request.deskew_method,
             deskew_angle_degrees=request.deskew_angle_degrees,
@@ -141,7 +170,9 @@ class ProcessingRecipe:
         )
         return PageProcessingRequest(
             orientation_method=self.orientation_method,
+            manual_rotation_degrees=validate_manual_rotation(self.manual_rotation_degrees),
             perspective_points=self.perspective_points,
+            full_source_confirmed=self.full_source_confirmed,
             deskew_method=self.deskew_method,
             deskew_angle_degrees=self.deskew_angle_degrees,
             dewarp_method=self.dewarp_method,
@@ -170,6 +201,17 @@ class ProcessingRecipe:
         if not isinstance(payload, dict):
             raise ValueError("Processing recipe is not an object.")
         normalized = dict(payload)
+        # Older Qt drafts stored the translated UI choices as lower-case
+        # strings. Migrate once on read so every caller sees the same recipe.
+        settings = normalized.get("preprocess_settings")
+        if isinstance(settings, dict):
+            aliases = {"light": DESPECKLE_CONSERVATIVE, "medium": DESPECKLE_NORMAL}
+            old_strength = settings.get("despeckle_strength")
+            if isinstance(old_strength, str) and old_strength in aliases:
+                normalized["preprocess_settings"] = {
+                    **settings,
+                    "despeckle_strength": aliases[old_strength],
+                }
         original_schema = normalized.get("schema_version")
         if original_schema == 1:
             # Version 1 predates the bundled page model and shadow stage.
@@ -212,6 +254,8 @@ class ProcessingRecipe:
             raise ValueError("Processing recipe string fields are invalid.")
         if not isinstance(recipe.page_dpi, int) or isinstance(recipe.page_dpi, bool):
             raise ValueError("Processing recipe DPI is invalid.")
+        if type(recipe.full_source_confirmed) is not bool:
+            raise ValueError("Processing recipe full_source_confirmed must be a boolean.")
         if recipe.perspective_points is not None:
             try:
                 points = np.asarray(recipe.perspective_points, dtype=np.float64).reshape(4, 2)
@@ -224,6 +268,7 @@ class ProcessingRecipe:
                 "perspective_points",
                 tuple((float(x), float(y)) for x, y in points),
             )
+            object.__setattr__(recipe, "full_source_confirmed", False)
         recipe.to_request()
         return recipe
 
@@ -310,6 +355,8 @@ class CaptureEntry:
     store: PageStore
     paths: PagePaths
     detected_contour: np.ndarray | None = None
+    automatic_contour: np.ndarray | None = field(default=None, kw_only=True, repr=False)
+    automatic_backend: str | None = field(default=None, kw_only=True)
     detected_backend: str | None = None
     crop_state: str = CROP_STATE_NONE
     needs_review: bool = False
@@ -317,9 +364,38 @@ class CaptureEntry:
     dewarp_control_points: tuple[tuple[float, float], ...] | None = None
     dewarp_control_curves: tuple[tuple[float, tuple[tuple[float, float], ...]], ...] | None = None
     committed_processing: CommittedPageProcessing | None = None
+    # Keep saved evidence separate from the current pixels during recovery.
+    recovery_required: bool = field(default=False, kw_only=True)
+    _recovery_processing: dict[str, object] | None = field(default=None, kw_only=True, repr=False)
+    # Direct current_image assignments can publish pixels without a recipe.
+    _standalone_fingerprint: str | None = field(default=None, kw_only=True, repr=False)
     selected: bool = False
     revision: int = field(default=0, repr=False)
     entry_id: str = field(default_factory=lambda: uuid4().hex)
+
+    @property
+    def recovery_recipe(self) -> ProcessingRecipe | None:
+        """Recover usable settings even if the old diagnostics or fingerprint are invalid."""
+        if self._recovery_processing is None:
+            return None
+        try:
+            return ProcessingRecipe.from_payload(self._recovery_processing.get("recipe"))
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+    def clear_recovery(self) -> None:
+        """Release the export block after publishing a new result or replacing the source."""
+        self.recovery_required = False
+        self._recovery_processing = None
+
+    def _processing_metadata(self) -> dict[str, object]:
+        if self.recovery_required:
+            return {"committedProcessing": None, "recoveryProcessing": self._recovery_processing}
+        if self.committed_processing is not None:
+            return {"committedProcessing": self.committed_processing.to_payload()}
+        if self._standalone_fingerprint is not None:
+            return {"committedProcessing": None, "currentFingerprint": self._standalone_fingerprint}
+        return {"committedProcessing": self._recovery_processing}
 
     @classmethod
     def from_image(cls, *, name: str, image: np.ndarray, store: PageStore) -> "CaptureEntry":
@@ -346,15 +422,23 @@ class CaptureEntry:
         crop_state: str | None = None,
         needs_review: bool = False,
         review_reasons: tuple[str, ...] = (),
+        staging_root: Path | None = None,
     ) -> "CaptureEntry":
         resolved_crop_state = _resolve_crop_state(crop_state, contour, backend)
         entry_id = uuid4().hex
-        paths = store.add_page(entry_id, raw_image, warped_image)
+        paths = (
+            store.add_page(entry_id, raw_image, warped_image)
+            if staging_root is None
+            else store.prepare_page(staging_root, entry_id, raw_image, warped_image)
+        )
+        proposal = _automatic_proposal(contour, backend, resolved_crop_state, needs_review)
         return cls(
             name=name,
             store=store,
             paths=paths,
             detected_contour=contour,
+            automatic_contour=proposal,
+            automatic_backend=backend if proposal is not None else None,
             detected_backend=backend,
             crop_state=resolved_crop_state,
             needs_review=bool(needs_review),
@@ -418,6 +502,8 @@ class CaptureEntry:
         self.dewarp_control_points = None
         self.dewarp_control_curves = None
         self.committed_processing = None
+        self._standalone_fingerprint = None
+        self.clear_recovery()
         self.revision += 1
 
     @property
@@ -431,6 +517,8 @@ class CaptureEntry:
             current_image=image,
         )
         self.committed_processing = None
+        self._standalone_fingerprint = CommittedPageProcessing.fingerprint_image(image)
+        self.clear_recovery()
         self.revision += 1
 
     @property
@@ -451,6 +539,8 @@ class CaptureEntry:
             self.entry_id,
             raw_image=raw_image,
         )
+        if self.committed_processing is not None:
+            self._standalone_fingerprint = self.committed_processing.current_fingerprint
         self.committed_processing = None
         self.revision += 1
 
@@ -475,13 +565,23 @@ class CaptureEntry:
         self.dewarp_control_curves = None
 
 
+@dataclass(frozen=True)
+class QuarantinedPage:
+    entry_id: str
+    position: int
+    name: str
+    reason: str
+
+
 class CaptureSession:
     """Ordered page session with disk-backed image storage."""
 
     def __init__(self, store: PageStore | None = None) -> None:
         self.store = store or PageStore()
         self._entries: list[CaptureEntry] = []
+        self.requires_application_drafts = False
         self._quarantined_entries: list[dict[str, object]] = []
+        self._quarantine_reasons: dict[str, str] = {}
         self._document_order: list[str] = []
         self.restore_warnings: list[str] = []
 
@@ -498,6 +598,37 @@ class CaptureSession:
             str(item["entryId"])
             for item in self._quarantined_entries
             if isinstance(item.get("entryId"), str)
+        )
+
+    @property
+    def has_quarantined_pages(self) -> bool:
+        return bool(self._quarantined_entries)
+
+    @property
+    def available_page_numbers(self) -> range | tuple[int, ...]:
+        if not self.has_quarantined_pages:
+            return range(1, len(self._entries) + 1)
+        self._sync_document_order()
+        return tuple(
+            i
+            for i, key in enumerate(self._document_order, 1)
+            if key not in self._quarantine_reasons
+        )
+
+    @property
+    def quarantined_pages(self) -> tuple[QuarantinedPage, ...]:
+        """Unavailable pages in the current document's one-based reading order."""
+        if not self._quarantined_entries:
+            return ()
+        self._sync_document_order()
+        names = {
+            str(item["entryId"]): str(item.get("name") or item["entryId"])
+            for item in self._quarantined_entries
+        }
+        return tuple(
+            QuarantinedPage(identity, position, names[identity], self._quarantine_reasons[identity])
+            for position, identity in enumerate(self._document_order, 1)
+            if identity in names
         )
 
     @property
@@ -519,6 +650,18 @@ class CaptureSession:
         if entry.entry_id not in self._document_order:
             self._document_order.append(entry.entry_id)
 
+    @contextmanager
+    def edit_reading_order(self):
+        """Roll back structural edits to both visible rows and unavailable page slots."""
+        entries = self._entries.copy()
+        order = self._document_order.copy()
+        try:
+            yield
+        except Exception:
+            self._entries[:] = entries
+            self._document_order[:] = order
+            raise
+
     def _sync_document_order(self) -> None:
         """Apply visible-page ordering while retaining quarantined page slots."""
         active_ids = [entry.entry_id for entry in self._entries]
@@ -531,9 +674,8 @@ class CaptureSession:
         quarantined_set = set(quarantined_ids)
         known_ids = active_set | quarantined_set
         template = [entry_id for entry_id in self._document_order if entry_id in known_ids]
-        for entry_id in quarantined_ids:
-            if entry_id not in template:
-                template.append(entry_id)
+        present = set(template)
+        template.extend(entry_id for entry_id in quarantined_ids if entry_id not in present)
 
         active_iter = iter(active_ids)
         ordered: list[str] = []
@@ -734,12 +876,22 @@ class CaptureSession:
         entry.dewarp_control_points = None
         entry.dewarp_control_curves = None
         entry.committed_processing = None
+        entry._standalone_fingerprint = (
+            CommittedPageProcessing.fingerprint_image(current_image)
+            if current_image is not None
+            else None
+        )
+        entry.clear_recovery()
         entry.revision += 1
         if name is not None and name.strip():
             entry.name = name.strip()
         # Replacement is authoritative.  A detector miss must clear metadata
         # from the previous source instead of retaining a stale overlay/backend.
         entry.detected_contour = contour
+        entry.automatic_contour = _automatic_proposal(
+            contour, backend, resolved_crop_state, needs_review
+        )
+        entry.automatic_backend = backend if entry.automatic_contour is not None else None
         entry.detected_backend = backend
         entry.crop_state = resolved_crop_state
         entry.needs_review = bool(needs_review)
@@ -759,6 +911,7 @@ class CaptureSession:
         }
         payload = {
             "schemaVersion": 6,
+            **({"applicationDraftsRequired": True} if self.requires_application_drafts else {}),
             "sessionDir": str(self.store.session_dir.resolve()),
             "entries": [
                 {
@@ -770,6 +923,12 @@ class CaptureSession:
                     "needsReview": entry.needs_review,
                     "reviewReasons": list(entry.review_reasons),
                     "detectedBackend": entry.detected_backend,
+                    "automaticContour": (
+                        entry.automatic_contour.tolist()
+                        if entry.automatic_contour is not None
+                        else None
+                    ),
+                    "automaticBackend": entry.automatic_backend,
                     "detectedContour": (
                         entry.detected_contour.tolist()
                         if entry.detected_contour is not None
@@ -788,11 +947,7 @@ class CaptureSession:
                         if entry.dewarp_control_curves is not None
                         else None
                     ),
-                    "committedProcessing": (
-                        entry.committed_processing.to_payload()
-                        if entry.committed_processing is not None
-                        else None
-                    ),
+                    **entry._processing_metadata(),
                 }
                 for entry in self._entries
             ],
@@ -827,7 +982,7 @@ class CaptureSession:
                 stream.write("\n")
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.replace(stage, manifest_path)
+            replace_staged(stage, manifest_path)
             try:
                 parent_descriptor = os.open(manifest_path.parent, os.O_RDONLY)
             except OSError:
@@ -856,6 +1011,89 @@ class CaptureSession:
         }
         self.store.prune_pages(protected_ids)
         return manifest_path
+
+    def _restore_processing(
+        self,
+        entry: CaptureEntry,
+        item: dict[str, object],
+        *,
+        position: int,
+        current_rebuilt: bool,
+    ) -> None:
+        page = f"session page {position} ({entry.entry_id})"
+
+        def unverified(evidence: object, reason: str) -> None:
+            entry.recovery_required = True
+            entry._recovery_processing = evidence if isinstance(evidence, dict) else {}
+            self.restore_warnings.append(f"{reason} Reprocess this page before export.")
+
+        if "recoveryProcessing" in item:
+            unverified(item["recoveryProcessing"], f"Unverified result for {page}.")
+            return
+
+        payload = item.get("committedProcessing")
+        recovered = f"Recovered {page} from its original image."
+        changed = f"Unverified result for {page}: current image fingerprint changed."
+        if payload is None:
+            if "currentFingerprint" in item:
+                actual = CommittedPageProcessing.fingerprint_image(entry.current_image)
+                if actual != item["currentFingerprint"]:
+                    unverified({"currentFingerprint": item["currentFingerprint"]}, changed)
+                    return
+                entry._standalone_fingerprint = actual
+            if current_rebuilt:
+                self.restore_warnings.append(recovered)
+            return
+
+        # A crash can leave a perfectly readable copy of original.png under
+        # current.png before the first checkpoint. Verify the old fingerprint
+        # even when the store did not need to repair anything on this launch.
+        try:
+            committed = CommittedPageProcessing.from_payload(payload)
+        except (TypeError, ValueError, OverflowError) as exc:
+            unverified(payload, f"Ignored processing metadata for {page}: {exc}")
+            return
+
+        current = entry.current_image
+        if committed.fingerprint_image(current) == committed.current_fingerprint:
+            if current_rebuilt:
+                self.restore_warnings.append(recovered)
+                # The canonical digest equates grayscale with three equal
+                # channels. Preserve the settings without claiming that the
+                # original single-channel file was restored.
+                if current.ndim == 3 and committed.recipe.postprocess_name in {
+                    "Grayscale",
+                    "Black and White",
+                }:
+                    entry._recovery_processing = committed.to_payload()
+                    return
+            entry.committed_processing = committed
+            return
+
+        if current_rebuilt:
+            # Only overwrite a store-generated fallback. A readable, changed
+            # current file may contain newer edits and must be kept for review.
+            try:
+                if self._replay_processing(entry, committed, current):
+                    entry.committed_processing = committed
+                    self.restore_warnings.append(f"Recovered {page} from its saved recipe.")
+                    return
+            except Exception as exc:
+                changed += f" Cannot reproduce saved processing: {exc}"
+        unverified(payload, changed)
+
+    def _replay_processing(
+        self, entry: CaptureEntry, committed: CommittedPageProcessing, original: np.ndarray
+    ) -> bool:
+        request = committed.recipe.to_request()
+        # Model-backed stages belong in the controller's cancellable worker.
+        if request.dewarp_method != "none" or request.shadow_method != "none":
+            return False
+        result = process_document_page(original, request)
+        if committed.fingerprint_image(result.image) != committed.current_fingerprint:
+            return False
+        entry.paths = self.store.replace_page_set(entry.entry_id, current_image=result.image)
+        return committed.fingerprint_image(entry.current_image) == committed.current_fingerprint
 
     @classmethod
     def restore_manifest(
@@ -894,6 +1132,7 @@ class CaptureSession:
 
         store = PageStore.from_session_dir(session_dir)
         session = cls(store=store)
+        session.requires_application_drafts = payload.get("applicationDraftsRequired") is True
         seen_ids: set[str] = set()
         restore_items = [*payload["entries"], *quarantined_entries]
         if manifest_version >= 4:
@@ -976,31 +1215,46 @@ class CaptureSession:
                 else:
                     needs_review = False
                     review_reasons = ()
-                committed_payload = (
-                    item.get("committedProcessing") if manifest_version >= 2 else None
+                automatic_contour = _automatic_proposal(
+                    contour, backend_raw, crop_state, needs_review
                 )
-                committed_processing = None
-                if committed_payload is not None:
-                    try:
-                        committed_processing = CommittedPageProcessing.from_payload(
-                            committed_payload
-                        )
-                    except (TypeError, ValueError) as exc:
-                        session.restore_warnings.append(
-                            f"Ignored processing metadata for session page {position} "
-                            f"({entry_id}): {exc}"
-                        )
-                if current_rebuilt:
-                    committed_processing = None
-                elif committed_processing is not None:
-                    current_image = store.read_image(paths.current)
-                    actual_fingerprint = CommittedPageProcessing.fingerprint_image(current_image)
-                    if actual_fingerprint != committed_processing.current_fingerprint:
-                        session.restore_warnings.append(
-                            f"Ignored stale processing metadata for session page {position} "
-                            f"({entry_id}): current image fingerprint changed."
-                        )
-                        committed_processing = None
+                if "automaticContour" in item:
+                    automatic_contour = None
+                    if item["automaticContour"] is not None:
+                        try:
+                            proposal = np.asarray(item["automaticContour"], dtype=np.float32)
+                            if proposal.shape != (4, 2) or not np.isfinite(proposal).all():
+                                raise ValueError("invalid automatic contour")
+                            automatic_contour = proposal
+                        except (TypeError, ValueError, OverflowError):
+                            session.restore_warnings.append(
+                                f"Ignored invalid automatic boundary for session page {position} ({entry_id})."
+                            )
+                automatic_backend = item.get("automaticBackend", backend_raw)
+                if automatic_contour is None or not isinstance(automatic_backend, str):
+                    automatic_backend = None
+                entry = CaptureEntry(
+                    name=str(item.get("name", entry_id)),
+                    store=store,
+                    paths=paths,
+                    detected_contour=contour,
+                    automatic_contour=automatic_contour,
+                    automatic_backend=automatic_backend,
+                    detected_backend=backend_raw,
+                    crop_state=crop_state,
+                    needs_review=needs_review,
+                    review_reasons=review_reasons,
+                    dewarp_control_points=control_points,
+                    dewarp_control_curves=control_curves,
+                    selected=bool(item.get("selected", False)),
+                    entry_id=entry_id,
+                )
+                session._restore_processing(
+                    entry,
+                    item if manifest_version >= 2 else {},
+                    position=position,
+                    current_rebuilt=current_rebuilt,
+                )
             except (OSError, RuntimeError, TypeError, ValueError) as exc:
                 if not can_quarantine and entry_id not in seen_ids:
                     # Without a valid UUID there is no safe way to associate
@@ -1018,29 +1272,10 @@ class CaptureSession:
                     # page can be retried on a later launch and is deleted only
                     # by an explicit session discard.
                     session._quarantined_entries.append(dict(item))
+                    session._quarantine_reasons[entry_id] = str(exc)
                 continue
 
-            if current_rebuilt:
-                session.restore_warnings.append(
-                    f"Recovered session page {position} ({entry_id}) from its original image."
-                )
-            session.add_entry(
-                CaptureEntry(
-                    name=str(item.get("name", entry_id)),
-                    store=store,
-                    paths=paths,
-                    detected_contour=contour,
-                    detected_backend=backend_raw,
-                    crop_state=crop_state,
-                    needs_review=needs_review,
-                    review_reasons=review_reasons,
-                    dewarp_control_points=control_points,
-                    dewarp_control_curves=control_curves,
-                    committed_processing=committed_processing,
-                    selected=bool(item.get("selected", False)),
-                    entry_id=entry_id,
-                )
-            )
+            session.add_entry(entry)
         return session
 
     def close(self, *, preserve: bool = False) -> None:

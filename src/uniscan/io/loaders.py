@@ -14,6 +14,8 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from .atomic import replace_staged
+
 # Keep one fail-closed limit for PDF renders and decoded raster pages.
 DEFAULT_MAX_INPUT_PIXELS: int = 150_000_000
 _MAX_RENDER_PIXELS: int = DEFAULT_MAX_INPUT_PIXELS
@@ -202,17 +204,14 @@ def imwrite_unicode(
         return False
     temporary_path: Path | None = None
     try:
-        descriptor, temporary_name = tempfile.mkstemp(
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            dir=path.parent,
-        )
+        # The destination may already be near the Windows path or component limit.
+        descriptor, temporary_name = tempfile.mkstemp(prefix=".", dir=path.parent)
         temporary_path = Path(temporary_name)
         with os.fdopen(descriptor, "wb") as output:
             output.write(memoryview(buf))
             output.flush()
             os.fsync(output.fileno())
-        os.replace(temporary_path, path)
+        replace_staged(temporary_path, path)
         temporary_path = None
         return True
     except OSError:

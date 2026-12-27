@@ -35,11 +35,18 @@ def main() -> None:
     parser.add_argument("--timeout-seconds", type=float, default=300)
     args = parser.parse_args()
     path = run_docres_candidate(
-        args.corpus, args.output, args.repo, args.python, args.checkpoint,
-        args.expected_checkpoint_sha256, task=args.task, timeout_seconds=args.timeout_seconds,
+        args.corpus,
+        args.output,
+        args.repo,
+        args.python,
+        args.checkpoint,
+        args.expected_checkpoint_sha256,
+        task=args.task,
+        timeout_seconds=args.timeout_seconds,
         expected_code_sha256=args.expected_code_sha256,
         on_progress=lambda current, total, case_id: print(
-            f"DocRes {current}/{total}: {case_id}", flush=True),
+            f"DocRes {current}/{total}: {case_id}", flush=True
+        ),
     )
     print(path)
 

@@ -45,7 +45,7 @@ def workspace_module(monkeypatch):
 
 
 @pytest.fixture
-def harness(workspace_module):
+def harness(workspace_module, quiet_tk):
     if os.name != "nt" and not os.environ.get("DISPLAY"):
         pytest.skip("Native Tk construction needs Windows desktop or Xvfb")
 

@@ -11,6 +11,10 @@ From a 64-bit Windows PowerShell with the development `.venv` present:
 .\scripts\build_windows.ps1
 ```
 
+Pass `-StagingDirectory .tmp\windows-preview` to build in a separate directory.
+Pass `-ArtifactsDirectory artifacts\windows-preview` to keep that build's ZIP and SHA-256
+alongside earlier builds. The default destination is `artifacts`.
+
 The script verifies that `.venv` is a `win-amd64` interpreter, installs the development and release
 extras, runs lint/tests/quality baselines, builds `dist\uniscan`, generates the third-party license
 compatibility/frozen-payload inventory with Python/Tcl/Tk notices, and runs frozen

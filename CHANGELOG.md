@@ -4,7 +4,19 @@ All notable changes to UniScan are documented here. The project follows Semantic
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-27
+
 ### Added
+
+- Added **File → Add book…**, a Book appearance preset and A5 placement with white margins.
+  The preset cleans likely binding strips and balances the text block while allowing space for notes.
+- Refreshed the Qt workspace, page strip, comparisons and both colour themes. About UniScan
+  and `doctor --gui-runtime` identify the desktop edition and the copy in use.
+- Made the processed result the default Qt view, with a separate page correction mode, a review
+  queue, and PDF profiles for sharing and lossless output.
+- Added document switching with local preservation and reopening. The recovery dialog lists
+  unavailable pages and asks for explicit approval before a partial export.
+
 
 - Model-tournament schema v2 preserves candidate aspect ratio during metric alignment, records the
   original/reference dimensions and aspect error, and macro-averages equally across categories.
@@ -141,6 +153,15 @@ All notable changes to UniScan are documented here. The project follows Semantic
 - Portable builds now carry a dedicated end-user README and only Windows x64 TkDND payloads.
 
 ### Fixed
+
+- Moved DocShadow model initialization and inference out of the desktop process so the
+  first automatic scan can use the model without pausing the Qt event loop.
+
+- Kept source pixels and manual corrections when turning a page. Resetting the boundaries now
+  returns the available detector proposal.
+- Used the same boundary detector for imported files, pasted images and captured frames.
+  Camera delivery can retry a failed, cancelled or stale job without taking another shot.
+- Bounded batch image publication memory and saved the pending recipes in one batch.
 
 - Preserved camera configuration after failed resolution changes, reused one detected gutter for
   raw/warped spread pairs, and made boundary/fallback status describe the result actually kept.

@@ -11,6 +11,7 @@ import numpy as np
 LARGE_DARK_BORDER_REASON = "large_dark_border_region"
 BOUNDARY_NOT_DETECTED_REASON = "boundary_not_detected"
 EMPTY_OUTPUT_REASON = "empty_output"
+CONTENT_OUTSIDE_BOUNDARY_REASON = "content_outside_boundary"
 
 _MAX_ANALYSIS_DIMENSION = 900
 _MIN_COMPONENT_AREA_FRACTION = 0.003
@@ -26,7 +27,7 @@ class BoundaryReviewDiagnostics:
     dark_border_fraction: float = 0.0
 
 
-def _analysis_gray(image: np.ndarray) -> np.ndarray:
+def _analysis_image(image: np.ndarray) -> np.ndarray:
     height, width = image.shape[:2]
     scale = min(1.0, _MAX_ANALYSIS_DIMENSION / max(1, height, width))
     if scale < 1.0:
@@ -35,6 +36,10 @@ def _analysis_gray(image: np.ndarray) -> np.ndarray:
             (max(1, int(round(width * scale))), max(1, int(round(height * scale)))),
             interpolation=cv2.INTER_AREA,
         )
+    return image
+
+
+def _gray(image: np.ndarray) -> np.ndarray:
     if image.ndim == 2:
         return image
     if image.shape[2] == 4:
@@ -42,8 +47,94 @@ def _analysis_gray(image: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
 
+def crop_excludes_content(image: np.ndarray, contour: np.ndarray) -> bool:
+    """Veto an automatic frame that would leave printed material outside it.
+
+    Check the unwarped source. A plausible rectangle can also be the grid of
+    a table, the edge of a shadow, or just one page of an open book. This is
+    intentionally independent of the detector and never changes manual edits.
+    """
+    corners = np.asarray(contour, dtype=np.float32).reshape(4, 2)
+    if not np.isfinite(corners).all():
+        return True
+    polygon = cv2.convexHull(corners).reshape(-1, 2)
+    return len(polygon) != 4 or outline_excludes_content(image, polygon)
+
+
+def outline_excludes_content(image: np.ndarray, outline: np.ndarray) -> bool:
+    """Check a source-space perimeter, including curved edges of a sampling grid."""
+    sample = _analysis_image(image)
+    gray = _gray(sample)
+    height, width = gray.shape
+    short = min(width, height)
+    if short < 32:
+        return False
+    scaled = outline * (width / image.shape[1], height / image.shape[0])
+    polygon = np.rint(scaled).astype(np.int32)
+    inside = cv2.fillPoly(np.zeros_like(gray), [polygon], 1)
+    # Allow for quantization and for ink on the physical edge of the paper.
+    margin = max(2, round(short * 0.006))
+    outside = cv2.dilate(inside, np.ones((2 * margin + 1,) * 2, np.uint8)) == 0
+    if not np.any(outside):
+        return False
+
+    # A local lower bound for paper brightness discounts the dark table around
+    # a photograph and smooth illumination gradients without a fixed white point.
+    window = max(11, round(short * 0.032) | 1)
+    kernel = np.ones((window, window), np.uint8)
+    paper = cv2.erode(cv2.blur(gray, (window, window)), kernel)
+    ink = (paper > 100) & (cv2.subtract(paper, gray) > 24)
+    if np.mean(paper[outside] < 95) < 0.08:
+        # On an already framed scan the outside is mostly paper. A bold
+        # heading in shadow can depress the local mean below the paper cutoff.
+        ink |= cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, kernel) > 32
+    if not np.any(outside & ink):
+        return False
+    if sample.ndim == 3:
+        # A small coloured annotation may be the only mark in a blank margin.
+        candidates = sample[outside & ink & (paper >= 130), :3]
+        if np.count_nonzero(np.ptp(candidates, axis=1) > 60) >= max(12, short**2 * 0.00008):
+            return True
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8))
+    lost = np.bincount(labels[outside & ink], minlength=count)[1:]
+    x, y, w, h, area = stats[1:].T
+    # Long rules cover line drawings and spreads with little ordinary print.
+    rules = (lost >= short * 0.15) & (np.maximum(w, h) > 5 * np.minimum(w, h))
+    if np.count_nonzero(rules) >= 3:
+        return True
+    # A row of glyphs can be partially cut even if none is completely lost.
+    # Look for local clusters rather than counting scattered bits of a
+    # patterned cover or the shadow along the spine as a line of text.
+    glyph = (
+        (lost >= 3) & (area >= 5) & (w >= 2) & (h >= 2) & (w < width * 0.10) & (h < height * 0.10)
+    )
+    if np.count_nonzero(glyph) < 3:
+        return False
+    # A tight inner margin can clip just one word on each of many lines.
+    # Require ink on both sides of the actual cut, beyond the tolerance,
+    # and alignment along one margin. Scattered binding marks do not count.
+    retained = np.bincount(labels[(inside != 0) & ink], minlength=count)[1:]
+    crossing = glyph & (retained >= 3)
+    if np.count_nonzero(crossing) >= 4:
+        for axis in (x, y):
+            positions = np.sort(axis[crossing])
+            if np.any(positions[3:] - positions[:-3] <= short * 0.08):
+                return True
+    marks = np.zeros_like(gray)
+    marks[y[glyph], x[glyph]] = 1
+    span = max(42, round(short * 0.08))
+    line_height = max(8, round(short * 0.018))
+    for window, minimum in (((span, line_height), 3), ((span, span), 5)):
+        density = cv2.boxFilter(
+            marks, cv2.CV_32S, window, normalize=False, borderType=cv2.BORDER_CONSTANT
+        )
+        if density.max() >= minimum:
+            return True
+    return False
+
+
 def _dark_border_fraction(image: np.ndarray) -> float:
-    gray = _analysis_gray(image)
+    gray = _gray(_analysis_image(image))
     height, width = gray.shape[:2]
     if height < 2 or width < 2:
         return 0.0

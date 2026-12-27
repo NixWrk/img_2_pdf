@@ -22,8 +22,21 @@ def adapter(monkeypatch, tmp_path):
         (repo / f"checksave/{name}.pth").write_bytes(b"not-executable-weights")
     (repo / "model.py").write_text("raise RuntimeError('must not execute')")
     digest = hashlib.sha256(b"not-executable-weights").hexdigest()
-    argv = [str(path), "--repo", str(repo), "--corpus", str(corpus), "--output", str(tmp_path / "result"),
-            "--init-sha256", digest, "--denoiser-sha256", digest, "--code-sha256", "0" * 64]
+    argv = [
+        str(path),
+        "--repo",
+        str(repo),
+        "--corpus",
+        str(corpus),
+        "--output",
+        str(tmp_path / "result"),
+        "--init-sha256",
+        digest,
+        "--denoiser-sha256",
+        digest,
+        "--code-sha256",
+        "0" * 64,
+    ]
     return module, argv, tmp_path
 
 

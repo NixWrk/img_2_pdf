@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import threading
-import tempfile
 import time
 from dataclasses import replace
 from types import SimpleNamespace
@@ -51,18 +50,16 @@ def assert_rendered_pixels(actual, expected):
 
 
 @pytest.fixture
-def workspace(request, monkeypatch):
-    # Keep nested page-store staging filenames below Windows' path-length limit.
-    state_dir = tempfile.TemporaryDirectory(prefix="us-stage-")
-    request.addfinalizer(state_dir.cleanup)
-    monkeypatch.setenv("UNISCAN_STATE_DIR", state_dir.name)
+def workspace(tmp_path, monkeypatch, quiet_tk):
+    monkeypatch.setenv("UNISCAN_STATE_DIR", str(tmp_path / "состояние"))
     from uniscan.ui import app as app_module
 
     monkeypatch.setattr(app_module.UnifiedScanApp, "_start_startup_diagnostics", lambda self: None)
     monkeypatch.setattr(app_module, "list_camera_device_names", lambda: [])
     monkeypatch.setattr(app_module.CameraService, "get_available_device_indices", lambda **kw: [])
     monkeypatch.setattr(
-        app_module, "estimate_textline_dewarp_model",
+        app_module,
+        "estimate_textline_dewarp_model",
         lambda image: (None, SimpleNamespace(reason="test neutral model")),
     )
     errors = []
@@ -79,16 +76,23 @@ def workspace(request, monkeypatch):
             entry = app.session.add_image(name=f"page-{index}.png", image=image)
             request = PageProcessingRequest(
                 orientation_method="180" if index == 0 else "none",
-                postprocess_name="Grayscale", page_margin_mm=13,
+                postprocess_name="Grayscale",
+                page_margin_mm=13,
                 horizontal_alignment="right",
             )
             result = process_document_page(image, request)
             entry.current_image = result.image
             entry.committed_processing = CommittedPageProcessing.from_result(
-                request, result.diagnostics, result.image,
+                request,
+                result.diagnostics,
+                result.image,
             )
         app.refresh_page_list(keep_index=0)
         app.update()
+        if quiet_tk:
+            assert app.winfo_ismapped()
+            assert float(app.wm_attributes("-alpha")) == 0.0
+            assert app.wm_attributes("-disabled") and app.wm_attributes("-toolwindow")
         yield app
         assert not errors, f"Unexpected UI errors: {errors}"
     finally:
@@ -100,9 +104,15 @@ def workspace(request, monkeypatch):
 def test_stage_bar_exposes_every_stage_and_only_its_controls(workspace):
     app = workspace
     expected = {
-        "boundary": "Boundaries", "spread": "Spread", "orientation": "Orientation",
-        "dewarp": "Page waves", "deskew": "Deskew", "lighting": "Lighting",
-        "cleanup": "Cleanup", "layout": "Layout", "result": "Result",
+        "boundary": "Boundaries",
+        "spread": "Spread",
+        "orientation": "Orientation",
+        "dewarp": "Page waves",
+        "deskew": "Deskew",
+        "lighting": "Lighting",
+        "cleanup": "Cleanup",
+        "layout": "Layout",
+        "result": "Result",
     }
     assert list(app.stage_buttons) == list(expected)
     for key, label in expected.items():
@@ -113,8 +123,11 @@ def test_stage_bar_exposes_every_stage_and_only_its_controls(workspace):
         assert app.stage_title_var.get() == label
         assert app.stage_buttons[key].winfo_ismapped()
         assert app.stage_control_frames[key].winfo_ismapped()
-        assert all(not frame.winfo_ismapped() for other, frame in
-                   app.stage_control_frames.items() if other != key)
+        assert all(
+            not frame.winfo_ismapped()
+            for other, frame in app.stage_control_frames.items()
+            if other != key
+        )
     assert not app._stage_drafts, "Reading stages must not create edits"
 
 
@@ -141,6 +154,7 @@ def test_autosave_recalculates_in_background_and_follows_page_identity(workspace
     try:
         app.stage_buttons["deskew"].invoke()
         from uniscan.ui.app import DESKEW_UI_METHODS
+
         app.deskew_method_var.set(next(k for k, v in DESKEW_UI_METHODS.items() if v == "manual"))
         app.manual_deskew_angle_var.set(3.0)
         saved = json.loads(app.autosave_path.with_name("stage_drafts.json").read_text())
@@ -157,24 +171,35 @@ def test_autosave_recalculates_in_background_and_follows_page_identity(workspace
         assert app._single_selected_entry()[1] is second
         assert app.active_stage == "layout"
         release.set()
-        pump(app, lambda: not app._stage_drafts and
-             (app.job_thread is None or not app.job_thread.is_alive()))
+        pump(
+            app,
+            lambda: (
+                not app._stage_drafts and (app.job_thread is None or not app.job_thread.is_alive())
+            ),
+        )
         changed = first.committed_processing.recipe.to_payload()
         assert changed != baseline
-        expected = ProcessingRecipe.from_request(replace(
-            ProcessingRecipe.from_payload(baseline).to_request(),
-            deskew_method="manual", deskew_angle_degrees=3.0,
-        )).to_payload()
+        expected = ProcessingRecipe.from_request(
+            replace(
+                ProcessingRecipe.from_payload(baseline).to_request(),
+                deskew_method="manual",
+                deskew_angle_degrees=3.0,
+            )
+        ).to_payload()
         assert changed == expected, "Saving deskew must preserve every unrelated stage"
         assert second.committed_processing.recipe.to_payload() == second_recipe
         np.testing.assert_array_equal(second.current_image, second_pixels)
         assert app._single_selected_entry()[1] is second
         for entry, original in zip((first, second), originals):
             np.testing.assert_array_equal(entry.original_image, original)
-        expected_pixels = process_document_page(originals[0], first.committed_processing.recipe.to_request()).image
+        expected_pixels = process_document_page(
+            originals[0], first.committed_processing.recipe.to_request()
+        ).image
         assert_rendered_pixels(first.current_image, expected_pixels)
         assert app.autosave_path.exists()
-        assert json.loads(app.autosave_path.with_name("stage_drafts.json").read_text())["pages"] == {}
+        assert (
+            json.loads(app.autosave_path.with_name("stage_drafts.json").read_text())["pages"] == {}
+        )
         assert app._entries_for_export() == app.session.entries
         select_page(app, 0)
         app.stage_buttons["deskew"].invoke()
@@ -198,7 +223,9 @@ def drag_geometry(app, kind):
         y = int(state["offset_y"] + (curve["anchor"] + point[1]) * state["display_height"])
     canvas.event_generate("<ButtonPress-1>", x=x, y=y)
     app.update()
-    canvas.event_generate("<B1-Motion>", x=x + (8 if kind == "corner" else 0), y=y + 6, state=0x0100)
+    canvas.event_generate(
+        "<B1-Motion>", x=x + (8 if kind == "corner" else 0), y=y + 6, state=0x0100
+    )
     canvas.event_generate("<ButtonRelease-1>", x=x + (8 if kind == "corner" else 0), y=y + 6)
     app.update()
 
@@ -216,10 +243,18 @@ def test_geometry_sidebar_and_navigation_save_or_cancel(workspace, kind, exit_ac
     app.stage_buttons["boundary" if kind == "corner" else "dewarp"].invoke()
     if kind == "corner":
         app.open_manual_corners_editor()
-        pump(app, lambda: app.corner_resize_job is None and app.corner_source_canvas.bbox("source-image"))
+        pump(
+            app,
+            lambda: app.corner_resize_job is None and app.corner_source_canvas.bbox("source-image"),
+        )
     else:
         app.open_dewarp_points_editor()
-        pump(app, lambda: app.dewarp_resize_job is None and app.dewarp_source_canvas.bbox("dewarp-source"))
+        pump(
+            app,
+            lambda: (
+                app.dewarp_resize_job is None and app.dewarp_source_canvas.bbox("dewarp-source")
+            ),
+        )
     assert app.workspace_page_list_frame.winfo_ismapped()
     assert app.page_listbox.winfo_ismapped()
     assert app.page_listbox.winfo_width() > 50
@@ -233,9 +268,12 @@ def test_geometry_sidebar_and_navigation_save_or_cancel(workspace, kind, exit_ac
         assert app._single_selected_entry()[1] is app.session.entries[1]
     else:
         if kind == "corner":
-            cancel = next(widget for widget in app.corner_close_button.master.winfo_children()
-                          if isinstance(widget, type(app.corner_close_button))
-                          and widget.cget("text") == "Cancel")
+            cancel = next(
+                widget
+                for widget in app.corner_close_button.master.winfo_children()
+                if isinstance(widget, type(app.corner_close_button))
+                and widget.cget("text") == "Cancel"
+            )
             cancel.invoke()
         else:
             app.dewarp_close_button.invoke()
@@ -335,8 +373,9 @@ def test_new_page_automation_respects_review_gate_and_opt_out(workspace, monkeyp
         entry.crop_state = "proposed"
     second.needs_review = True
     queued = {}
-    monkeypatch.setattr(app, "_queue_stage_request", lambda entry, request:
-                        queued.update({entry.entry_id: request}))
+    monkeypatch.setattr(
+        app, "_queue_stage_request", lambda entry, request: queued.update({entry.entry_id: request})
+    )
     app._automate_new_entries([first, second])
     assert queued[first.entry_id].perspective_points is not None
     assert queued[second.entry_id].perspective_points is None
@@ -352,8 +391,9 @@ def test_lighting_editor_preparation_cannot_open_on_another_page(workspace, monk
     app = workspace
     app.select_processing_stage("lighting")
     callbacks, shown = [], []
-    monkeypatch.setattr(app, "_start_background_job", lambda name, worker, done:
-                        callbacks.append(done) or True)
+    monkeypatch.setattr(
+        app, "_start_background_job", lambda name, worker, done: callbacks.append(done) or True
+    )
     monkeypatch.setattr(app, "_show_lighting_region_editor", shown.append)
     app._open_lighting_region_editor()
     select_page(app, 1)
@@ -379,7 +419,9 @@ def test_draft_recovery_requires_same_page_and_source_identity(tmp_path, source_
     elif source_change == "mtime":
         stat = source.stat()
         os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
-    recovered = DraftHarness(tmp_path, [entry, SimpleNamespace(entry_id="different-page", original_path=source)])
+    recovered = DraftHarness(
+        tmp_path, [entry, SimpleNamespace(entry_id="different-page", original_path=source)]
+    )
     recovered._restore_stage_drafts()
     assert "different-page" not in recovered._stage_drafts
     if source_change == "unchanged":
@@ -391,7 +433,9 @@ def test_draft_recovery_requires_same_page_and_source_identity(tmp_path, source_
 
 
 @pytest.mark.parametrize("stale_outcome", ["success", "failure"])
-def test_stale_worker_result_never_publishes_and_newest_draft_remains(tmp_path, monkeypatch, stale_outcome):
+def test_stale_worker_result_never_publishes_and_newest_draft_remains(
+    tmp_path, monkeypatch, stale_outcome
+):
     entry = SimpleNamespace(entry_id="page")
     host = DraftHarness(tmp_path, [entry])
     host._stage_drafts["page"] = PageProcessingRequest(deskew_angle_degrees=1)
@@ -399,10 +443,18 @@ def test_stale_worker_result_never_publishes_and_newest_draft_remains(tmp_path, 
     snapshot = SimpleNamespace(entry_id="page", request=PageProcessingRequest())
     staged = SimpleNamespace(entry_id="page")
     cleaned, published, callbacks = [], [], []
-    monkeypatch.setattr(host, "_snapshot_apply_pages", lambda targets: (
-        SimpleNamespace(cleanup=lambda: cleaned.append(True)), [snapshot]), raising=False)
-    monkeypatch.setattr(host, "_commit_staged_apply", lambda snapshots, results:
-                        published.extend(results), raising=False)
+    monkeypatch.setattr(
+        host,
+        "_snapshot_apply_pages",
+        lambda targets: (SimpleNamespace(cleanup=lambda: cleaned.append(True)), [snapshot]),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        host,
+        "_commit_staged_apply",
+        lambda snapshots, results: published.extend(results),
+        raising=False,
+    )
     monkeypatch.setattr(host, "_save_stage_drafts", lambda: None)
 
     def start(name, worker, done, on_error):
@@ -445,8 +497,11 @@ def test_failed_stage_changes_block_export_even_without_pending_work(workspace):
 def test_failed_background_save_preserves_stable_page_and_can_retry(workspace, monkeypatch):
     app = workspace
     from uniscan.ui import app as app_module
+
     failures = []
-    monkeypatch.setattr(app_module.messagebox, "showerror", lambda *args, **kw: failures.append(args))
+    monkeypatch.setattr(
+        app_module.messagebox, "showerror", lambda *args, **kw: failures.append(args)
+    )
     entry = app.session.entries[0]
     pixels = entry.current_image.copy()
     original = entry.original_image.copy()
@@ -459,9 +514,15 @@ def test_failed_background_save_preserves_stable_page_and_can_retry(workspace, m
     monkeypatch.setattr(app, "_stage_apply_pages", fail_apply)
     app.stage_buttons["orientation"].invoke()
     from uniscan.ui.app import ORIENTATION_UI_METHODS
+
     app.orientation_method_var.set(next(k for k, v in ORIENTATION_UI_METHODS.items() if v == "90"))
-    pump(app, lambda: entry.entry_id in app._stage_errors and
-         (app.job_thread is None or not app.job_thread.is_alive()))
+    pump(
+        app,
+        lambda: (
+            entry.entry_id in app._stage_errors
+            and (app.job_thread is None or not app.job_thread.is_alive())
+        ),
+    )
     assert len(failures) == 1
     assert "Injected stage rendering failure" in failures[0][1]
     assert entry.entry_id in app._stage_drafts
@@ -472,22 +533,38 @@ def test_failed_background_save_preserves_stable_page_and_can_retry(workspace, m
     with pytest.raises(ValueError, match="pending or failed"):
         app._entries_for_export()
     saved = json.loads(app.autosave_path.with_name("stage_drafts.json").read_text())
-    assert ProcessingRecipe.from_payload(saved["pages"][entry.entry_id]["recipe"]).orientation_method == "90"
+    assert (
+        ProcessingRecipe.from_payload(saved["pages"][entry.entry_id]["recipe"]).orientation_method
+        == "90"
+    )
     monkeypatch.setattr(app, "_stage_apply_pages", real_apply)
     app.apply_processing_button.invoke()
-    pump(app, lambda: not app._stage_drafts and not app._stage_errors and
-         (app.job_thread is None or not app.job_thread.is_alive()))
+    pump(
+        app,
+        lambda: (
+            not app._stage_drafts
+            and not app._stage_errors
+            and (app.job_thread is None or not app.job_thread.is_alive())
+        ),
+    )
     assert entry.committed_processing.recipe.orientation_method == "90"
-    assert_rendered_pixels(entry.current_image, process_document_page(
-        original, entry.committed_processing.recipe.to_request()).image)
+    assert_rendered_pixels(
+        entry.current_image,
+        process_document_page(original, entry.committed_processing.recipe.to_request()).image,
+    )
     np.testing.assert_array_equal(entry.original_image, original)
     assert app._entries_for_export() == app.session.entries
 
 
-@pytest.mark.parametrize("contents", [
-    "{broken json", "[]", '{"schemaVersion": 999, "pages": {}}',
-    '{"schemaVersion": 1, "pages": {"page": {"source": [], "recipe": {}}}}',
-])
+@pytest.mark.parametrize(
+    "contents",
+    [
+        "{broken json",
+        "[]",
+        '{"schemaVersion": 999, "pages": {}}',
+        '{"schemaVersion": 1, "pages": {"page": {"source": [], "recipe": {}}}}',
+    ],
+)
 def test_invalid_recovery_file_does_not_break_startup_or_schedule_work(tmp_path, contents):
     source = tmp_path / "original.png"
     source.write_bytes(b"pixels")

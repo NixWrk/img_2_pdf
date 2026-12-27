@@ -7,12 +7,20 @@ from collections.abc import Callable
 import cv2
 import numpy as np
 
+from .book_edges import clean_book_edges
+from .clean_text import clean_text
+
 PostprocessFn = Callable[[np.ndarray], np.ndarray]
 
 
 def dummy(image: np.ndarray) -> np.ndarray:
     """Return image unchanged."""
     return image
+
+
+def book_page(image: np.ndarray) -> np.ndarray:
+    """Unify the paper tone and clean the binding before page placement."""
+    return clean_book_edges(clean_text(image, book=True), source=image)
 
 
 def sharpen(image: np.ndarray) -> np.ndarray:
@@ -45,4 +53,6 @@ POSTPROCESSING_OPTIONS: dict[str, PostprocessFn] = {
     "Sharpen": sharpen,
     "Grayscale": grayscale,
     "Black and White": black_and_white,
+    "Clean Text": clean_text,
+    "Book": book_page,
 }

@@ -9,7 +9,9 @@ page is left as it was.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 
 import cv2
 import numpy as np
@@ -27,6 +29,7 @@ SHADOW_METHOD_CHOICES = (
     SHADOW_METHOD_CLASSICAL,
     SHADOW_METHOD_DOCSHADOW,
 )
+DocShadowGain = Callable[[np.ndarray], np.ndarray]
 
 # Below this there is no shadow worth correcting, and running a model would
 # only risk flattening a page that is already evenly lit. Measured on the
@@ -97,7 +100,9 @@ def _rejection_reason(
     return None
 
 
-def _docshadow_candidate(image: np.ndarray) -> tuple[np.ndarray | None, str | None]:
+def _docshadow_candidate(
+    image: np.ndarray, *, gain_map: DocShadowGain | None = None
+) -> tuple[np.ndarray | None, str | None]:
     """Run the bundled model, or report why it could not be used."""
     # Imported lazily so a missing optional runtime cannot break module import.
     from uniscan.core import docshadow
@@ -105,6 +110,8 @@ def _docshadow_candidate(image: np.ndarray) -> tuple[np.ndarray | None, str | No
     if not docshadow.is_available():
         return None, "docshadow_model_unavailable"
     try:
+        if gain_map is not None:
+            return docshadow.apply_gain_map(image, gain_map(image)), None
         return docshadow.remove_shadows(image), None
     except Exception as exc:  # the stage must stay a safe no-op
         return None, f"docshadow_failed:{type(exc).__name__}"
@@ -134,8 +141,10 @@ def normalize_shadow_options(
         or bounds[0] >= bounds[2]
         or bounds[1] >= bounds[3]
     ):
-        raise ValueError("Shadow protected region must satisfy 0 <= left < right <= 1 "
-                         "and 0 <= top < bottom <= 1.")
+        raise ValueError(
+            "Shadow protected region must satisfy 0 <= left < right <= 1 "
+            "and 0 <= top < bottom <= 1."
+        )
     return strength, tuple(float(value) for value in bounds)
 
 
@@ -145,6 +154,7 @@ def remove_document_shadows(
     method: str = SHADOW_METHOD_NONE,
     strength: float = 1.0,
     protected_region: tuple[float, float, float, float] | None = None,
+    docshadow_gain: DocShadowGain | None = None,
 ) -> tuple[np.ndarray, ShadowDiagnostics]:
     """Blend correction by strength, preserving normalized rectangle bounds.
 
@@ -198,11 +208,11 @@ def remove_document_shadows(
         )
 
     if strength == 0.0:
-        return finish(image.copy(), selected=SHADOW_METHOD_NONE, after=None,
-                      reason="zero_strength")
+        return finish(image.copy(), selected=SHADOW_METHOD_NONE, after=None, reason="zero_strength")
     if protected_region == (0.0, 0.0, 1.0, 1.0):
-        return finish(image.copy(), selected=SHADOW_METHOD_NONE, after=None,
-                      reason="fully_protected")
+        return finish(
+            image.copy(), selected=SHADOW_METHOD_NONE, after=None, reason="fully_protected"
+        )
 
     if normalized == SHADOW_METHOD_CLASSICAL:
         candidate = correct_illumination(image.copy())
@@ -213,8 +223,13 @@ def remove_document_shadows(
             reason=None,
         )
 
+    detect_shadow = (
+        _docshadow_candidate
+        if docshadow_gain is None
+        else partial(_docshadow_candidate, gain_map=docshadow_gain)
+    )
     if normalized == SHADOW_METHOD_DOCSHADOW:
-        candidate, failure = _docshadow_candidate(image.copy())
+        candidate, failure = detect_shadow(image.copy())
         if candidate is None:
             return finish(image.copy(), selected=SHADOW_METHOD_NONE, after=None, reason=failure)
         return finish(
@@ -235,7 +250,7 @@ def remove_document_shadows(
         )
 
     reasons: list[str] = []
-    candidate, failure = _docshadow_candidate(image.copy())
+    candidate, failure = detect_shadow(image.copy())
     if candidate is not None:
         after = analyze_lighting(candidate)
         rejection = _rejection_reason(image, candidate, before, after)

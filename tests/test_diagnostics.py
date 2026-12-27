@@ -32,6 +32,8 @@ def test_runtime_diagnostics_pass_without_camera() -> None:
     assert "UniScan diagnostics: OK" in format_diagnostics(report)
     payload = json.loads(diagnostics_json(report))
     assert payload["ok"] is True
+    desktop = next(check["detail"] for check in payload["checks"] if check["name"] == "desktop")
+    assert "Qt / Book edition" in desktop and "uniscan" in desktop
     assert any(check["name"] == "optional:office-lens" for check in payload["checks"])
     assert any(check["name"] == "optional:office-lens-classifier" for check in payload["checks"])
     assert any(check["name"] == "model:uvdoc" for check in payload["checks"])

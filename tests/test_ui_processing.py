@@ -915,17 +915,19 @@ def test_detection_summary_never_calls_fallback_detected() -> None:
     assert "detected 1" in mixed_text and "fallback" in mixed_text
 
 
-def test_pdf_layout_dpi_mismatch_is_rejected(tmp_path) -> None:
+@pytest.mark.parametrize("paper", ["A4", "A5", "Letter"])
+def test_pdf_layout_dpi_mismatch_is_rejected(tmp_path, paper) -> None:
     app = _app_for_processing()
-    app.page_layout_var.set("A4")
+    app.page_layout_var.set(paper)
     app.export_pdf_dpi_var.set(300)
     session = CaptureSession(store=PageStore(root_dir=tmp_path))
-    entry = session.add_image(name="a4", image=np.full((20, 30, 3), 200, np.uint8))
+    entry = session.add_image(name=paper.lower(), image=np.full((20, 30, 3), 200, np.uint8))
     app._reprocess_entry_from_original(entry)
 
     app._validate_pdf_layout_dpi([entry], 300)
-    with pytest.raises(RuntimeError, match="physical A4/Letter size"):
+    with pytest.raises(RuntimeError, match="200 DPI would change the physical size") as message:
         app._validate_pdf_layout_dpi([entry], 200)
+    assert f"{paper.lower()} ({paper}, 300 DPI)" in str(message.value)
 
 
 def test_quick_export_preserves_scope_and_dpi_while_requesting_path() -> None:
@@ -1740,6 +1742,40 @@ def test_autosave_tick_skips_unchanged_manifest(tmp_path) -> None:
     app._autosave_tick()
 
     assert saves == [app.autosave_path, app.autosave_path]
+
+
+def test_legacy_frontend_keeps_empty_catalog_document_on_close(tmp_path) -> None:
+    app = object.__new__(UnifiedScanApp)
+    app._catalog_document = True
+    app.job_thread = None
+    app.review_preview_threads = []
+    app._autosave_lock = SimpleNamespace(release=lambda: None)
+    app.destroy = lambda: None
+    app.autosave_path = tmp_path / "autosave.json"
+    app.session = create_persistent_session(tmp_path)
+    app.session.save_manifest(app.autosave_path)
+
+    app._finish_close_when_idle()
+
+    restored, was_restored = load_or_create_session(app.autosave_path)
+    assert was_restored and not restored.entries
+    restored.close(preserve=False)
+
+
+def test_legacy_frontend_rejects_all_pages_export_when_recovery_skipped_a_page() -> None:
+    app = object.__new__(UnifiedScanApp)
+    page = SimpleNamespace(recovery_required=False)
+    app.session = SimpleNamespace(has_quarantined_pages=True, selected_entries=lambda: [page])
+    app.export_scope_var = _Var("All pages")
+    app._sync_page_selection_to_session = lambda: None
+
+    with pytest.raises(ValueError, match="Review document recovery"):
+        app._entries_for_export()
+    app.export_scope_var.set("Selected pages")
+    assert app._entries_for_export() == [page]
+    page.recovery_required = True
+    with pytest.raises(ValueError, match="could not be verified"):
+        app._entries_for_export()
 
 
 def test_startup_diagnostics_status_lists_only_blocking_failures() -> None:

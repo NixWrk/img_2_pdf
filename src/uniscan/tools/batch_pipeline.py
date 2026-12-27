@@ -18,7 +18,9 @@ from uniscan.core.pipeline import PipelineOptions, process_loaded_items
 from uniscan.core.orientation import ORIENTATION_METHOD_CHOICES, OrientationDiagnostics
 from uniscan.core.layout import (
     HORIZONTAL_ALIGNMENTS,
+    PAGE_LAYOUT_A5,
     PAGE_LAYOUT_CHOICES,
+    PAGE_LAYOUT_NONE,
     VERTICAL_ALIGNMENTS,
 )
 from uniscan.core.lighting import (
@@ -74,7 +76,16 @@ from uniscan.io import (
 from uniscan.storage import ProcessingStageCache
 
 
-LENS_MODE_CHOICES = ("none", "document", "grayscale", "whiteboard", "photo", "b/w")
+LENS_MODE_CHOICES = (
+    "none",
+    "document",
+    "clean-text",
+    "book",
+    "grayscale",
+    "whiteboard",
+    "photo",
+    "b/w",
+)
 IMAGE_FORMAT_CHOICES = ("png", "jpg", "jpeg", "webp", "tif", "tiff")
 DETECTOR_POLICY_CHOICES = (
     "auto",
@@ -237,6 +248,10 @@ def _resolve_processing(mode: str):
     normalized = mode.strip().lower()
     if normalized == "none":
         return "None", None, None
+    if normalized == "clean-text":
+        return "Clean Text", None, None
+    if normalized == "book":
+        return "Book", None, None
 
     profiles_by_key = {
         name.lower(): profile
@@ -1143,7 +1158,7 @@ def run_batch_pipeline(
     auto_dewarp_uvdoc: bool = False,
     auto_dewarp_uvdoc_grid: bool = True,
     shadow_method: str = "none",
-    page_layout: str = "none",
+    page_layout: str | None = None,
     page_margin_mm: float = 10.0,
     horizontal_alignment: str = "center",
     vertical_alignment: str = "center",
@@ -1189,6 +1204,8 @@ def run_batch_pipeline(
     # method. An explicit --shadow value wins, and only one stage ever runs.
     if illumination_correction and shadow_method == SHADOW_METHOD_NONE:
         shadow_method = SHADOW_METHOD_CLASSICAL
+    if page_layout is None:
+        page_layout = PAGE_LAYOUT_A5 if lens_mode == "book" else PAGE_LAYOUT_NONE
     page_layout = page_layout.strip().lower()
     binarization_method = binarization_method.strip().lower()
     despeckle_strength = despeckle_strength.strip().lower()
@@ -1488,12 +1505,8 @@ def run_batch_pipeline(
                         processing_stage_order=tuple(
                             processing_diagnostics.stage_durations_ms.keys()
                         ),
-                        geometry_resample_count=(
-                            processing_diagnostics.geometry_resample_count
-                        ),
-                        recipe_migration_reason=(
-                            processing_diagnostics.recipe_migration_reason
-                        ),
+                        geometry_resample_count=(processing_diagnostics.geometry_resample_count),
+                        recipe_migration_reason=(processing_diagnostics.recipe_migration_reason),
                         processing_cache_hits=processing_diagnostics.cache_hits,
                         spread_detected=page.spread_detected,
                         spread_confidence=page.spread_confidence,

@@ -1,12 +1,29 @@
 [CmdletBinding()]
 param(
     [switch]$SkipTests,
-    [switch]$SkipInstall
+    [switch]$SkipInstall,
+    [string]$StagingDirectory,
+    [string]$ArtifactsDirectory
 )
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 $Python = Join-Path $Root ".venv\Scripts\python.exe"
+$Stage = if ($StagingDirectory) {
+    $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($StagingDirectory)
+} else {
+    $Root
+}
+$Artifacts = if ($ArtifactsDirectory) {
+    $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ArtifactsDirectory)
+} else {
+    Join-Path $Root "artifacts"
+}
+$Build = Join-Path $Stage "build"
+$Dist = Join-Path $Stage "dist"
+$Bundle = Join-Path $Dist "uniscan"
+$Toc = Join-Path $Build "uniscan"
+$BundleDocs = Join-Path $Bundle "docs"
 
 if (-not $IsWindows -and $PSVersionTable.PSEdition -eq "Core") {
     throw "The release artifact must be built on Windows."
@@ -26,7 +43,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Release metadata is inconsistent." }
 
     if (-not $SkipInstall) {
-        & $Python -m pip install -e ".[dev,release]"
+        & $Python -m pip install -e ".[dev,release,legacy-tk]"
         if ($LASTEXITCODE -ne 0) { throw "Release dependency installation failed." }
     }
 
@@ -56,26 +73,25 @@ try {
         Remove-Item -LiteralPath $GeometryReport -ErrorAction SilentlyContinue
     }
 
-    & $Python -m PyInstaller --noconfirm --clean uniscan.spec
+    & $Python -m PyInstaller --noconfirm --clean --distpath $Dist --workpath $Build uniscan.spec
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed." }
 
-    Copy-Item -LiteralPath "LICENSE" -Destination "dist\uniscan\LICENSE.txt" -Force
-    Copy-Item -LiteralPath "docs\portable_readme.md" -Destination "dist\uniscan\README.md" -Force
-    Copy-Item -LiteralPath "CHANGELOG.md" -Destination "dist\uniscan\CHANGELOG.md" -Force
-    New-Item -ItemType Directory -Path "dist\uniscan\docs" -Force | Out-Null
-    Copy-Item -LiteralPath "docs\windows_release.md" -Destination "dist\uniscan\docs\windows_release.md" -Force
-    Copy-Item -LiteralPath "docs\manual_smoke_checklist.md" -Destination "dist\uniscan\docs\manual_smoke_checklist.md" -Force
-    Copy-Item -LiteralPath "docs\document_geometry.md" -Destination "dist\uniscan\docs\document_geometry.md" -Force
+    Copy-Item -LiteralPath "LICENSE" -Destination (Join-Path $Bundle "LICENSE.txt") -Force
+    Copy-Item -LiteralPath "docs\portable_readme.md" -Destination (Join-Path $Bundle "README.md") -Force
+    Copy-Item -LiteralPath "CHANGELOG.md" -Destination $Bundle -Force
+    New-Item -ItemType Directory -Path $BundleDocs -Force | Out-Null
+    Copy-Item -LiteralPath "docs\windows_release.md", "docs\manual_smoke_checklist.md", "docs\document_geometry.md" -Destination $BundleDocs -Force
     & $Python scripts\collect_third_party_licenses.py `
-        dist\uniscan\THIRD_PARTY_LICENSES `
-        --portable-root dist\uniscan `
-        --pyinstaller-toc build\uniscan\PYZ-00.toc `
-        --pyinstaller-toc build\uniscan\COLLECT-00.toc
+        (Join-Path $Bundle "THIRD_PARTY_LICENSES") `
+        --portable-root $Bundle `
+        --pyinstaller-toc (Join-Path $Toc "PKG-00.toc") `
+        --pyinstaller-toc (Join-Path $Toc "PYZ-00.toc") `
+        --pyinstaller-toc (Join-Path $Toc "COLLECT-00.toc")
     if ($LASTEXITCODE -ne 0) { throw "Third-party license inventory audit failed." }
-    & $Python scripts\audit_portable_contents.py dist\uniscan
+    & $Python scripts\audit_portable_contents.py $Bundle
     if ($LASTEXITCODE -ne 0) { throw "Portable content audit failed." }
 
-    & $Python scripts\smoke_windows_artifact.py dist\uniscan
+    & $Python scripts\smoke_windows_artifact.py $Bundle
     if ($LASTEXITCODE -ne 0) { throw "Packaged artifact smoke test failed." }
 
     $Version = (& $Python -c "from uniscan import __version__; print(__version__)").Trim()
@@ -91,13 +107,12 @@ try {
             $ArtifactVersion = "$ArtifactVersion-dirty"
         }
     }
-    $Artifacts = Join-Path $Root "artifacts"
     New-Item -ItemType Directory -Path $Artifacts -Force | Out-Null
     $Archive = Join-Path $Artifacts "uniscan-$ArtifactVersion-windows-x64.zip"
     $Checksum = "$Archive.sha256"
     if (Test-Path -LiteralPath $Archive) { Remove-Item -LiteralPath $Archive }
     if (Test-Path -LiteralPath $Checksum) { Remove-Item -LiteralPath $Checksum }
-    Compress-Archive -Path "dist\uniscan" -DestinationPath $Archive -CompressionLevel Optimal
+    Compress-Archive -LiteralPath $Bundle -DestinationPath $Archive -CompressionLevel Optimal
     $Hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $Archive).Hash.ToLowerInvariant()
     "$Hash  $(Split-Path -Leaf $Archive)" | Set-Content -LiteralPath $Checksum -Encoding ascii
     Write-Host "Built $Archive"

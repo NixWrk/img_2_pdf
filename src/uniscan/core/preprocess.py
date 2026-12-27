@@ -15,6 +15,7 @@ from .cleanup import (
     binarize_document,
     despeckle_document,
 )
+from .geometry import paper_color
 
 DESKEW_METHOD_NONE = "none"
 DESKEW_METHOD_MANUAL = "manual"
@@ -415,7 +416,8 @@ def deskew_document_with_diagnostics(
         matrix,
         (output_width, output_height),
         flags=cv2.INTER_CUBIC,
-        borderMode=cv2.BORDER_REPLICATE,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=paper_color(image),
     )
     return rotated, estimate
 

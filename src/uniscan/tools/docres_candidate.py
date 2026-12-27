@@ -82,8 +82,12 @@ def run_docres_candidate(
     """
     if task not in TASKS:
         raise ValueError(f"Unsupported DocRes task: {task}; choose from {TASKS}")
-    if (isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float))
-            or not math.isfinite(timeout_seconds) or timeout_seconds <= 0):
+    if (
+        isinstance(timeout_seconds, bool)
+        or not isinstance(timeout_seconds, (int, float))
+        or not math.isfinite(timeout_seconds)
+        or timeout_seconds <= 0
+    ):
         raise ValueError("timeout_seconds must be positive and finite")
     corpus = Path(corpus_dir).resolve(strict=True)
     destination = Path(output_dir).resolve()
@@ -109,10 +113,14 @@ def run_docres_candidate(
     manifest_path = _safe_path(corpus, "manifest.json")
     manifest_bytes = manifest_path.read_bytes()
     manifest = json.loads(manifest_bytes)
-    if (not isinstance(manifest, dict) or manifest.get("schemaVersion") != 1
-            or manifest.get("task") not in {"lighting", "geometry", "restoration"}
-            or not isinstance(manifest.get("corpusVersion"), str)
-            or not isinstance(manifest.get("cases"), list) or not manifest["cases"]):
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("schemaVersion") != 1
+        or manifest.get("task") not in {"lighting", "geometry", "restoration"}
+        or not isinstance(manifest.get("corpusVersion"), str)
+        or not isinstance(manifest.get("cases"), list)
+        or not manifest["cases"]
+    ):
         raise ValueError("Expected a nonempty paired tournament manifest")
     sources = []
     ids = set()
@@ -134,14 +142,26 @@ def run_docres_candidate(
     if any(source in references for _, source, _ in sources):
         raise ValueError("Manifest input aliases an evaluator reference")
 
-    env = {key: value for key, value in os.environ.items()
-           if not key.upper().startswith("PYTHON") and key.upper() != "VIRTUAL_ENV"}
-    env["PATH"] = os.pathsep.join(entry for entry in env.get("PATH", "").split(os.pathsep)
-                                   if ".venv" not in {p.lower() for p in Path(entry).parts})
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.upper().startswith("PYTHON") and key.upper() != "VIRTUAL_ENV"
+    }
+    env["PATH"] = os.pathsep.join(
+        entry
+        for entry in env.get("PATH", "").split(os.pathsep)
+        if ".venv" not in {p.lower() for p in Path(entry).parts}
+    )
     revision = None
     try:
-        result = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
-                                capture_output=True, text=True, timeout=10, shell=False, env=env)
+        result = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            shell=False,
+            env=env,
+        )
         if result.returncode == 0:
             revision = result.stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
@@ -162,33 +182,61 @@ def run_docres_candidate(
             raise ValueError(f"Input changed during run: {source}")
         if not imwrite_unicode(staged, image):
             raise RuntimeError(f"Cannot stage input: {staged}")
-        argv = [str(python), "-E", "-s", str(repo / "inference.py"),
-                "--model_path", str(weights), "--im_path", str(staged),
-                "--out_folder", str(destination / "outputs"), "--task", task,
-                "--save_dtsprompt", "0"]
+        argv = [
+            str(python),
+            "-E",
+            "-s",
+            str(repo / "inference.py"),
+            "--model_path",
+            str(weights),
+            "--im_path",
+            str(staged),
+            "--out_folder",
+            str(destination / "outputs"),
+            "--task",
+            task,
+            "--save_dtsprompt",
+            "0",
+        ]
         log = destination / "logs" / f"{ordinal}.log"
         started = perf_counter()
         with log.open("wb") as stream:
             try:
-                result = subprocess.run(argv, cwd=repo, env=env, shell=False,
-                                        stdout=stream, stderr=subprocess.STDOUT,
-                                        timeout=timeout_seconds)
+                result = subprocess.run(
+                    argv,
+                    cwd=repo,
+                    env=env,
+                    shell=False,
+                    stdout=stream,
+                    stderr=subprocess.STDOUT,
+                    timeout=timeout_seconds,
+                )
             except (OSError, subprocess.TimeoutExpired) as exc:
                 stream.write(f"\nDocRes process failed: {exc}\n".encode("utf-8"))
                 raise RuntimeError(f"DocRes case {case_id} failed: {exc}; log: {log}") from exc
         latency_ms = (perf_counter() - started) * 1000
         if result.returncode:
             detail = log.read_bytes()[-4096:].decode("utf-8", errors="replace")
-            raise RuntimeError(f"DocRes case {case_id} exited {result.returncode}; log: {log}\n{detail}")
+            raise RuntimeError(
+                f"DocRes case {case_id} exited {result.returncode}; log: {log}\n{detail}"
+            )
         relative = f"outputs/{ordinal}_{task}.png"
         output = destination / relative
         if not output.is_file() or output.is_symlink() or imread_unicode(output) is None:
             raise RuntimeError(f"Missing or undecodable DocRes output: {output}; log: {log}")
         outputs[case_id] = {
-            "path": relative, "latencyMs": latency_ms, "inputSha256": input_hash,
-            "stagedInputSha256": sha256_file(staged), "outputSha256": sha256_file(output),
-            "diagnostics": {"argv": argv, "cwd": str(repo), "returnCode": result.returncode,
-                            "log": f"logs/{ordinal}.log", "timing": "cold-process"},
+            "path": relative,
+            "latencyMs": latency_ms,
+            "inputSha256": input_hash,
+            "stagedInputSha256": sha256_file(staged),
+            "outputSha256": sha256_file(output),
+            "diagnostics": {
+                "argv": argv,
+                "cwd": str(repo),
+                "returnCode": result.returncode,
+                "log": f"logs/{ordinal}.log",
+                "timing": "cold-process",
+            },
         }
         if on_progress is not None:
             on_progress(index + 1, len(sources), case_id)
@@ -198,20 +246,31 @@ def run_docres_candidate(
     if manifest_path.read_bytes() != manifest_bytes:
         raise RuntimeError("Source manifest changed during run; metadata not published")
     metadata = {
-        "schemaVersion": 1, "name": f"docres-{task}", "delivery": "experiment-only",
-        "task": task, "modelIdentity": f"docres:sha256:{checkpoint_hash}:code:{code_hash}",
+        "schemaVersion": 1,
+        "name": f"docres-{task}",
+        "delivery": "experiment-only",
+        "task": task,
+        "modelIdentity": f"docres:sha256:{checkpoint_hash}:code:{code_hash}",
         "checkpoint": {"path": str(weights), "sha256": checkpoint_hash},
-        "code": {"repo": str(repo), "sha256": code_hash, "files": code_files,
-                 "gitRevision": revision},
-        "runtime": {"pythonExecutable": str(python), "timing": "cold-process",
-                    "timeoutSeconds": timeout_seconds},
+        "code": {
+            "repo": str(repo),
+            "sha256": code_hash,
+            "files": code_files,
+            "gitRevision": revision,
+        },
+        "runtime": {
+            "pythonExecutable": str(python),
+            "timing": "cold-process",
+            "timeoutSeconds": timeout_seconds,
+        },
         "sourceManifestSha256": hashlib.sha256(manifest_bytes).hexdigest(),
         "sourceManifestIdentitySha256": model_tournament_manifest_identity_sha256(manifest),
         "outputs": outputs,
     }
     path = destination / "candidate.json"
     temporary = destination / "candidate.json.tmp"
-    temporary.write_text(json.dumps(metadata, ensure_ascii=False, indent=2, allow_nan=False)
-                         + "\n", encoding="utf-8")
+    temporary.write_text(
+        json.dumps(metadata, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )
     temporary.replace(path)
     return path

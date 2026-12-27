@@ -2,22 +2,46 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
+import stat
 import tempfile
 import threading
-from dataclasses import dataclass
+import warnings
+from contextlib import contextmanager
+from dataclasses import astuple, dataclass
 from pathlib import Path
 from uuid import uuid4
 
 import cv2
 import numpy as np
+from PIL import Image
 
-from uniscan.io.loaders import imread_unicode, imwrite_unicode
+from uniscan.io.loaders import (
+    DEFAULT_MAX_INPUT_PIXELS,
+    _validated_pixel_count,
+    imread_unicode,
+    imwrite_unicode,
+)
+from uniscan.io.atomic import replace_staged
 
 
 _STORAGE_ID_PATTERN = re.compile(r"[0-9a-f]{32}")
+_PREVIEW_SIZE = (1920, 1080)
+_THUMBNAIL_SIDE = 320
+_PNG_END = b"\x00\x00\x00\x00IEND\xae\x42\x60\x82"
+
+
+def _is_io_failure(exc: Exception) -> bool:
+    # Pillow reports invalid images as OSError without an errno. A sharing
+    # violation or disk error must not trigger replacement of a valid file.
+    return (
+        isinstance(exc, OSError)
+        and exc.errno is not None
+        and not isinstance(exc, FileNotFoundError)
+    )
 
 
 @dataclass(slots=True, frozen=True)
@@ -31,6 +55,15 @@ class PagePaths:
     preview_original: Path
     preview_current: Path
     thumb: Path
+
+    def current_assets(self) -> tuple[Path, Path, Path]:
+        return self.current, self.preview_current, self.thumb
+
+
+@dataclass(slots=True, frozen=True)
+class PreparedCurrent:
+    current: Path
+    digests: tuple[bytes, ...]
 
 
 class PageStore:
@@ -132,13 +165,22 @@ class PageStore:
         """Encode beside the destination, then atomically publish the complete file."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        stage = path.with_name(f".{path.stem}.stage-{uuid4().hex}{path.suffix}")
+        # Only the codec suffix is needed on the stage, even for a long target name.
+        descriptor, stage_name = tempfile.mkstemp(prefix=".", suffix=path.suffix, dir=path.parent)
+        stage = Path(stage_name)
         try:
+            os.close(descriptor)
             if not imwrite_unicode(stage, image):
                 raise RuntimeError(f"Cannot write {kind}: {path}")
-            os.replace(stage, path)
+            replace_staged(stage, path)
         finally:
             stage.unlink(missing_ok=True)
+
+    @staticmethod
+    def _display_size(size: tuple[int, int], max_width: int, max_height: int) -> tuple[int, int]:
+        w, h = size
+        scale = min(max_width / max(1, w), max_height / max(1, h), 1.0)
+        return max(1, int(w * scale)), max(1, int(h * scale))
 
     def _resize_for_display(
         self,
@@ -147,24 +189,29 @@ class PageStore:
         max_width: int,
         max_height: int,
     ) -> np.ndarray:
-        h, w = image.shape[:2]
-        scale = min(max_width / max(1, w), max_height / max(1, h), 1.0)
+        source_size = (image.shape[1], image.shape[0])
+        size = self._display_size(source_size, max_width, max_height)
         preview = image
-        if scale < 1.0:
-            new_w = max(1, int(w * scale))
-            new_h = max(1, int(h * scale))
-            preview = cv2.resize(image, (new_w, new_h), interpolation=cv2.INTER_AREA)
+        if size != source_size:
+            preview = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
         if preview.ndim == 2:
             return cv2.cvtColor(preview, cv2.COLOR_GRAY2BGR)
         return preview
 
     def write_preview(
-        self, path: Path, image: np.ndarray, *, max_width: int = 1920, max_height: int = 1080
+        self,
+        path: Path,
+        image: np.ndarray,
+        *,
+        max_width: int = _PREVIEW_SIZE[0],
+        max_height: int = _PREVIEW_SIZE[1],
     ) -> None:
         preview = self._resize_for_display(image, max_width=max_width, max_height=max_height)
         self._atomic_image_write(path, preview, kind="page preview")
 
-    def write_thumbnail(self, path: Path, image: np.ndarray, *, max_side: int = 320) -> None:
+    def write_thumbnail(
+        self, path: Path, image: np.ndarray, *, max_side: int = _THUMBNAIL_SIDE
+    ) -> None:
         thumb = self._resize_for_display(image, max_width=max_side, max_height=max_side)
         self._atomic_image_write(path, thumb, kind="page thumbnail")
 
@@ -180,26 +227,10 @@ class PageStore:
         self._atomic_image_write(paths.raw, raw_image, kind="page image")
         self._atomic_image_write(paths.original, warped_image, kind="page image")
         self._atomic_image_write(paths.current, current_image, kind="page image")
-        self._atomic_image_write(
-            paths.preview_raw,
-            self._resize_for_display(raw_image, max_width=1920, max_height=1080),
-            kind="page preview",
-        )
-        self._atomic_image_write(
-            paths.preview_original,
-            self._resize_for_display(warped_image, max_width=1920, max_height=1080),
-            kind="page preview",
-        )
-        self._atomic_image_write(
-            paths.preview_current,
-            self._resize_for_display(current_image, max_width=1920, max_height=1080),
-            kind="page preview",
-        )
-        self._atomic_image_write(
-            paths.thumb,
-            self._resize_for_display(current_image, max_width=320, max_height=320),
-            kind="page thumbnail",
-        )
+        self.write_preview(paths.preview_raw, raw_image)
+        self.write_preview(paths.preview_original, warped_image)
+        self.write_preview(paths.preview_current, current_image)
+        self.write_thumbnail(paths.thumb, current_image)
         return paths
 
     @staticmethod
@@ -218,84 +249,100 @@ class PageStore:
         raw_image: np.ndarray | None,
         original_image: np.ndarray | None,
         current_image: np.ndarray | None,
+        display_repairs: frozenset[Path] = frozenset(),
     ) -> None:
-        """Stage changed asset groups and link/copy every unchanged group."""
-        staged = self._paths_for_page_dir(stage_dir)
-        if raw_image is None:
-            self._link_or_copy_file(existing.raw, staged.raw)
-            self._link_or_copy_file(existing.preview_raw, staged.preview_raw)
-        else:
-            self._atomic_image_write(staged.raw, raw_image, kind="page image")
-            self._atomic_image_write(
-                staged.preview_raw,
-                self._resize_for_display(raw_image, max_width=1920, max_height=1080),
-                kind="page preview",
-            )
+        """A changed image invalidates its whole group. A bad JPEG only invalidates itself."""
+        for source, image, displays in (
+            (existing.raw, raw_image, (existing.preview_raw,)),
+            (existing.original, original_image, (existing.preview_original,)),
+            (existing.current, current_image, (existing.preview_current, existing.thumb)),
+        ):
+            target = stage_dir / source.name
+            if image is None:
+                self._link_or_copy_file(source, target)
+            else:
+                self._atomic_image_write(target, image, kind="page image")
 
-        if original_image is None:
-            self._link_or_copy_file(existing.original, staged.original)
-            self._link_or_copy_file(existing.preview_original, staged.preview_original)
-        else:
-            self._atomic_image_write(staged.original, original_image, kind="page image")
-            self._atomic_image_write(
-                staged.preview_original,
-                self._resize_for_display(original_image, max_width=1920, max_height=1080),
-                kind="page preview",
-            )
+            pixels = image
+            for path in displays:
+                target = stage_dir / path.name
+                if image is None and path not in display_repairs:
+                    self._link_or_copy_file(path, target)
+                    continue
+                if pixels is None:
+                    pixels = self._read_image_file(source)
+                if path == existing.thumb:
+                    self.write_thumbnail(target, pixels)
+                else:
+                    self.write_preview(target, pixels)
 
-        if current_image is None:
-            self._link_or_copy_file(existing.current, staged.current)
-            self._link_or_copy_file(existing.preview_current, staged.preview_current)
-            self._link_or_copy_file(existing.thumb, staged.thumb)
-        else:
-            self._atomic_image_write(staged.current, current_image, kind="page image")
-            self._atomic_image_write(
-                staged.preview_current,
-                self._resize_for_display(current_image, max_width=1920, max_height=1080),
-                kind="page preview",
-            )
-            self._atomic_image_write(
-                staged.thumb,
-                self._resize_for_display(current_image, max_width=320, max_height=320),
-                kind="page thumbnail",
-            )
+    @staticmethod
+    def _checked_exists(path: Path, *, directory: bool = False) -> bool:
+        """Reject redirects and special files. Immutable snapshots may share a hard link."""
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            return False
+        expected = stat.S_ISDIR if directory else stat.S_ISREG
+        if not expected(info.st_mode) or (
+            getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise ValueError(f"Unsafe page storage path: {path}")
+        return True
+
+    @staticmethod
+    def _validated_png_size(path: Path) -> tuple[int, int]:
+        """Validate all pixels and chunk checksums without making a second BGR buffer."""
+        try:
+            with path.open("rb") as stream, warnings.catch_warnings():
+                warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+                with Image.open(stream, formats=("PNG",)) as png:
+                    _validated_pixel_count(
+                        png.size, source_name=path.name, max_pixels=DEFAULT_MAX_INPUT_PIXELS
+                    )
+                    # Decoding alone can miss bad IDAT checksums or a missing IEND.
+                    png.verify()
+                stream.seek(-len(_PNG_END), os.SEEK_END)
+                if stream.read(len(_PNG_END)) != _PNG_END:
+                    raise RuntimeError(f"Incomplete page image: {path}")
+                # verify() checks the container, not the compressed pixels.
+                with Image.open(stream, formats=("PNG",)) as png:
+                    png.load()
+                    return png.size
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
+            if _is_io_failure(exc):
+                raise
+            raise RuntimeError(f"Cannot read page image: {path}") from exc
 
     def _page_set_is_valid(self, page_dir: Path) -> bool:
         paths = self._paths_for_page_dir(page_dir)
-        if not all(
-            path.is_file()
-            for path in (
-                paths.raw,
-                paths.original,
-                paths.current,
-                paths.preview_raw,
-                paths.preview_original,
-                paths.preview_current,
-                paths.thumb,
-            )
-        ):
+        if not all(self._checked_exists(path) for path in astuple(paths)):
             return False
         try:
-            self._read_image_file(paths.raw)
-            self._read_image_file(paths.original)
-            self._read_image_file(paths.current)
-        except (OSError, RuntimeError, ValueError):
+            self._validated_png_size(paths.raw)
+            self._validated_png_size(paths.original)
+            self._validated_png_size(paths.current)
+        except RuntimeError:
             return False
         return True
 
     def _recover_page_locked(self, entry_id: str) -> Path:
         """Resolve an interrupted deterministic directory swap to one generation."""
         page_dir, stage_dir, backup_dir = self._page_directories(entry_id)
-        if backup_dir.exists():
-            if page_dir.exists() and self._page_set_is_valid(page_dir):
+        self._checked_exists(self.session_dir, directory=True)
+        self._checked_exists(self.pages_dir, directory=True)
+        has_page = self._checked_exists(page_dir, directory=True)
+        has_stage = self._checked_exists(stage_dir, directory=True)
+        if self._checked_exists(backup_dir, directory=True):
+            if has_page and self._page_set_is_valid(page_dir):
                 # New generation was published; only backup cleanup was interrupted.
                 shutil.rmtree(backup_dir, ignore_errors=True)
             else:
                 # Publication did not complete (or the new generation is corrupt).
                 shutil.rmtree(page_dir, ignore_errors=True)
-                os.replace(backup_dir, page_dir)
+                replace_staged(backup_dir, page_dir)
             shutil.rmtree(stage_dir, ignore_errors=True)
-        elif stage_dir.exists():
+        elif has_stage:
             # Without a backup there is no committed update to finish.  The
             # manifest either references the intact target or no page yet.
             shutil.rmtree(stage_dir, ignore_errors=True)
@@ -308,6 +355,7 @@ class PageStore:
         raw_image: np.ndarray | None,
         original_image: np.ndarray | None,
         current_image: np.ndarray | None,
+        display_repairs: frozenset[Path] = frozenset(),
     ) -> PagePaths:
         page_dir = self._recover_page_locked(entry_id)
         _page_dir, stage_dir, backup_dir = self._page_directories(entry_id)
@@ -315,6 +363,7 @@ class PageStore:
             raise RuntimeError(f"Page does not exist: {entry_id}")
         shutil.rmtree(stage_dir, ignore_errors=True)
         shutil.rmtree(backup_dir, ignore_errors=True)
+        stage_dir.mkdir()
         try:
             self._stage_page_set_update(
                 self._paths_for_page_dir(page_dir),
@@ -322,12 +371,13 @@ class PageStore:
                 raw_image=raw_image,
                 original_image=original_image,
                 current_image=current_image,
+                display_repairs=display_repairs,
             )
-            os.replace(page_dir, backup_dir)
+            replace_staged(page_dir, backup_dir)
             try:
-                os.replace(stage_dir, page_dir)
+                replace_staged(stage_dir, page_dir)
             except Exception:
-                os.replace(backup_dir, page_dir)
+                replace_staged(backup_dir, page_dir)
                 raise
             shutil.rmtree(backup_dir, ignore_errors=True)
         finally:
@@ -387,10 +437,77 @@ class PageStore:
                     current_image=warped_image,
                 )
                 # A manifest can only ever observe no page or a complete page set.
-                os.replace(stage_dir, page_dir)
+                replace_staged(stage_dir, page_dir)
             finally:
                 shutil.rmtree(stage_dir, ignore_errors=True)
             return self._paths_for_page_dir(page_dir)
+
+    def prepare_page(
+        self, job_dir: Path, entry_id: str, raw: np.ndarray, original: np.ndarray
+    ) -> PagePaths:
+        """Encode a complete new page in a private job directory, outside the live store."""
+        stage = job_dir / self._validate_entry_id(entry_id)
+        stage.mkdir()
+        return self._write_page_set(
+            stage, raw_image=raw, warped_image=original, current_image=original
+        )
+
+    @staticmethod
+    def _check_staged_files(job_dir: Path, entry_id: str, files: tuple[Path, ...]) -> None:
+        prepared = job_dir / entry_id
+        if prepared.resolve() != job_dir.absolute() / entry_id:
+            raise ValueError(f"Invalid staged page directory: {prepared}")
+        if set(prepared.iterdir()) != set(files):
+            raise ValueError(f"Incomplete staged page: {entry_id}")
+        for path in files:
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size == 0 or info.st_nlink != 1:
+                raise ValueError(f"Invalid staged page asset: {path}")
+
+    @staticmethod
+    def _file_digest(path: Path) -> bytes:
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").digest()
+
+    def prepare_current(self, directory: Path, pixels: np.ndarray) -> PreparedCurrent:
+        """Encode and seal just the assets changed by processing, in worker-owned storage."""
+        directory.mkdir()
+        paths = self._paths_for_page_dir(directory)
+        self._atomic_image_write(paths.current, pixels, kind="processed image")
+        self.write_preview(paths.preview_current, pixels)
+        self.write_thumbnail(paths.thumb, pixels)
+        return PreparedCurrent(
+            paths.current, tuple(self._file_digest(p) for p in paths.current_assets())
+        )
+
+    def adopt_current(self, entry_id: str, prepared: PreparedCurrent, job_dir: Path) -> None:
+        """Install verified current assets inside an owner-managed processing transaction."""
+        staged = self._paths_for_page_dir(job_dir / self._validate_entry_id(entry_id))
+        if prepared.current != staged.current:
+            raise ValueError(
+                f"Staged processing result belongs to a different page or job: {entry_id}"
+            )
+        sources = staged.current_assets()
+        self._check_staged_files(job_dir, entry_id, sources)
+        if tuple(self._file_digest(p) for p in sources) != prepared.digests:
+            raise ValueError(f"Staged processing assets have changed: {entry_id}")
+        with self.locked_page_paths(entry_id) as live:
+            if live.current.parent.resolve() != self.pages_dir.resolve() / entry_id:
+                raise ValueError(f"Invalid page directory: {live.current.parent}")
+            for source, target in zip(sources, live.current_assets(), strict=True):
+                replace_staged(source, target)
+
+    def adopt_page(self, job_dir: Path, entry_id: str) -> PagePaths:
+        """Publish the new page by rename after checking the worker's complete file set."""
+        target, stage, backup = self._page_directories(entry_id)
+        prepared = job_dir / entry_id
+        expected = self._paths_for_page_dir(prepared)
+        with self._lock:
+            if any(os.path.lexists(path) for path in (target, stage, backup)):
+                raise RuntimeError(f"Page already exists: {entry_id}")
+            self._check_staged_files(job_dir, entry_id, astuple(expected))
+            os.rename(prepared, target)
+            return self._paths_for_page_dir(target)
 
     def remove_page(self, entry_id: str) -> None:
         entry_id = self._validate_entry_id(entry_id)
@@ -418,27 +535,67 @@ class PageStore:
         """Rebuild disposable previews after an interrupted write or old session restore."""
         self.repair_page_assets(paths.raw.parent.name)
 
+    @staticmethod
+    def _valid_display_file(path: Path, size: tuple[int, int]) -> bool:
+        try:
+            with Image.open(path, formats=("JPEG",)) as preview:
+                if preview.size != size or preview.mode != "RGB":
+                    return False
+                # JPEG headers can survive a truncated scan. Decode at the expected size.
+                preview.load()
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
+            if _is_io_failure(exc):
+                raise
+            return False
+        return True
+
     def repair_page_assets(self, entry_id: str) -> tuple[PagePaths, bool]:
-        """Rebuild derived assets and recover `current` from a valid original."""
+        """Validate one generation, returning whether current fell back to original."""
         entry_id = self._validate_entry_id(entry_id)
         with self._lock:
             page_dir = self._recover_page_locked(entry_id)
-            recovered = self._paths_for_page_dir(page_dir)
-            raw = self._read_image_file(recovered.raw)
-            original = self._read_image_file(recovered.original)
-            current_rebuilt = False
+            paths = self._paths_for_page_dir(page_dir)
+            for path in astuple(paths):
+                self._checked_exists(path)
+
+            raw_size = self._validated_png_size(paths.raw)
+            original_size = self._validated_png_size(paths.original)
             try:
-                current = self._read_image_file(recovered.current)
-            except (OSError, RuntimeError, ValueError):
-                current = original.copy()
-                current_rebuilt = True
+                current_size = self._validated_png_size(paths.current)
+            except RuntimeError:
+                # A replacement current always needs both of its own derivatives.
+                current_size = None
+
+            displays = (
+                (paths.preview_raw, raw_size, _PREVIEW_SIZE),
+                (paths.preview_original, original_size, _PREVIEW_SIZE),
+                (paths.preview_current, current_size, _PREVIEW_SIZE),
+                (paths.thumb, current_size, (_THUMBNAIL_SIDE, _THUMBNAIL_SIDE)),
+            )
+            repairs = frozenset(
+                path
+                for path, size, bounds in displays
+                if size is not None
+                and not self._valid_display_file(path, self._display_size(size, *bounds))
+            )
+            current_rebuilt = current_size is None
+            if not repairs and not current_rebuilt:
+                return paths, False
+
             paths = self._replace_page_set_locked(
                 entry_id,
-                raw_image=raw,
-                original_image=original,
-                current_image=current,
+                raw_image=None,
+                original_image=None,
+                current_image=self._read_image_file(paths.original) if current_rebuilt else None,
+                display_repairs=repairs,
             )
             return paths, current_rebuilt
+
+    @contextmanager
+    def locked_page_paths(self, entry_id: str):
+        """Recover an interrupted page swap and hold it stable while restoring assets."""
+        with self._lock:
+            yield self.paths_for_entry(entry_id)
 
     def snapshot_image(self, source: Path, destination: Path) -> Path:
         """Create an immutable hard-link/copy snapshot of one committed image."""

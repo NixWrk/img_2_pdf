@@ -9,10 +9,34 @@ import numpy as np
 import pytest
 
 
-pytestmark = pytest.mark.skipif(
-    os.name != "nt" and not os.environ.get("DISPLAY"),
-    reason="Tk smoke test needs Windows desktop or Xvfb",
-)
+pytestmark = [
+    pytest.mark.usefixtures("quiet_tk"),
+    pytest.mark.skipif(
+        os.name != "nt" and not os.environ.get("DISPLAY"),
+        reason="Tk smoke test needs Windows desktop or Xvfb",
+    ),
+]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows desktop window flags")
+def test_legacy_dialogs_stay_quiet_after_remapping_and_dpi_changes(quiet_tk):
+    if not quiet_tk:
+        pytest.skip("Explicitly showing legacy windows")
+    import tkinter as tk
+
+    root = tk.Tk()
+    try:
+        child = tk.Toplevel(root)
+        for window in (root, child):
+            window.withdraw()
+            window.deiconify()
+            window.attributes("-alpha", 1.0)
+            window.update()
+            assert window.winfo_ismapped()
+            assert float(window.wm_attributes("-alpha")) == 0.0
+            assert window.wm_attributes("-disabled") and window.wm_attributes("-toolwindow")
+    finally:
+        root.destroy()
 
 
 def _pump_until(app, predicate, *, timeout: float = 5.0) -> None:

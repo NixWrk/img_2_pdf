@@ -192,6 +192,26 @@ def test_process_loaded_items_two_page_mode_splits_at_gutter() -> None:
     assert all(page.spread_reason == "gutter_detected" for page in pages)
 
 
+@pytest.mark.parametrize("left", [False, True])
+def test_one_leaf_detection_cannot_drop_the_opposite_side_of_a_spread(monkeypatch, left):
+    spread = _spread_image()
+    spread[56, 20:40] = 192
+    spread[32, 741:749] = (117, 18, 123)
+    start, stop = (0, 395) if left else (405, 800)
+    contour = np.float32([[start, 0], [stop - 1, 0], [stop - 1, 499], [start, 499]])
+    monkeypatch.setattr(
+        "uniscan.core.pipeline.scan_with_document_detector",
+        lambda image, **_: ScanOutput(image[:, start:stop], contour, "fake", True, None),
+    )
+    opts = PipelineOptions(detect_document=True, two_page_mode=True, rectify_split_pages=False)
+    pages = process_loaded_items([("spread.png", spread)], options=opts)
+    assert len(pages) == 2 and all(page.needs_review for page in pages)
+    np.testing.assert_array_equal(np.hstack([page.current for page in pages]), spread)
+    opts.strict_detect = True
+    with pytest.raises(RuntimeError, match="only one side"):
+        process_loaded_items([("spread.png", spread)], options=opts)
+
+
 def test_pre_split_rotation_keeps_sideways_single_page_whole() -> None:
     upright = np.full((900, 600, 3), 245, dtype=np.uint8)
     for y in range(80, 840, 55):

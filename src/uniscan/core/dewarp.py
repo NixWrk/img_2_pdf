@@ -6,11 +6,11 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
 import time
-import warnings
 
 import cv2
 import numpy as np
 
+from .boundary_review import CONTENT_OUTSIDE_BOUNDARY_REASON, outline_excludes_content
 from .geometry import (
     BackwardMap,
     compose_backward_maps,
@@ -394,15 +394,15 @@ def _aggregate_curve(curves: list[np.ndarray], height: int) -> np.ndarray | None
     stack = np.vstack(curves)
     support = np.isfinite(stack).sum(axis=0)
     min_support = max(2, min(4, len(curves) // 3))
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", category=RuntimeWarning)
-        curve = np.nanmedian(stack, axis=0)
-    valid = np.isfinite(curve) & (support >= min_support)
-    if int(valid.sum()) < max(30, curve.size // 5):
+    valid = support >= min_support
+    if int(valid.sum()) < max(30, stack.shape[1] // 5):
         return None
 
-    x_coords = np.arange(curve.size, dtype=np.float32)
-    curve = np.interp(x_coords, x_coords[valid], curve[valid]).astype(np.float32)
+    # Unsupported columns often contain only NaNs at the edges of a line.
+    # Skipping them also avoids changing process-wide warning filters in a worker.
+    x_coords = np.arange(stack.shape[1], dtype=np.float32)
+    medians = np.nanmedian(stack[:, valid], axis=0)
+    curve = np.interp(x_coords, x_coords[valid], medians).astype(np.float32)
     smooth_sigma = max(3.0, curve.size / 120.0)
     curve = cv2.GaussianBlur(curve.reshape(1, -1), (0, 0), sigmaX=smooth_sigma).reshape(-1)
     curve -= np.polyval(np.polyfit(x_coords, curve, 1), x_coords).astype(np.float32)
@@ -761,17 +761,32 @@ def _docscanner_dewarp(image: np.ndarray) -> tuple[np.ndarray, DewarpDiagnostics
     return corrected, DewarpDiagnostics(method=DEWARP_METHOD_DOCSCANNER, applied=True)
 
 
+def _sampling_outline(backward_map: BackwardMap) -> np.ndarray:
+    """Trace the source pixels covered by the four edges of the output."""
+
+    def edge(values: np.ndarray) -> np.ndarray:
+        return np.concatenate((values[0], values[1:, -1], values[-1, -2::-1], values[-2:0:-1, 0]))
+
+    return np.column_stack((edge(backward_map.map_x), edge(backward_map.map_y)))
+
+
 def _try_uvdoc_grid_candidate(
     image: np.ndarray,
     *,
     before: DewarpQualityMetrics,
 ) -> tuple[np.ndarray, DewarpDiagnostics, DewarpQualityMetrics] | str:
     """Return an accepted UVDoc result, or the reason it was not used."""
+    # Keep the actual sampling map even for callers requesting only pixels.
+    # The four corners alone miss a curved edge cutting into a heading.
+    captured: dict[str, BackwardMap] = {}
+    token = _ACTIVE_MAP_COLLECTOR.set(captured)
     try:
         candidate, diagnostics = _uvdoc_grid_dewarp(image)
     # Automatic mode must stay a safe no-op whatever the optional runtime does.
     except Exception as exc:
         return f"uvdoc_unavailable:{type(exc).__name__}"
+    finally:
+        _ACTIVE_MAP_COLLECTOR.reset(token)
     if not diagnostics.applied:
         return diagnostics.reason or "uvdoc_no_result"
     after = measure_dewarp_quality(candidate)
@@ -790,6 +805,11 @@ def _try_uvdoc_grid_candidate(
         rejection = "no_text_line_evidence"
     if rejection is not None:
         return f"uvdoc_rejected:{rejection}"
+    backward_map = captured.get(DEWARP_METHOD_UVDOC)
+    if backward_map is not None:
+        if outline_excludes_content(image, _sampling_outline(backward_map)):
+            return f"uvdoc_rejected:{CONTENT_OUTSIDE_BOUNDARY_REASON}"
+        _record_backward_map(DEWARP_METHOD_UVDOC, backward_map)
     return candidate, diagnostics, after
 
 
@@ -1077,6 +1097,7 @@ def dewarp_document_with_map(
     auto_use_uvdoc: bool = False,
     auto_use_uvdoc_grid: bool = True,
     model: DewarpModel | None = None,
+    include_identity: bool = True,
 ) -> tuple[np.ndarray, DewarpDiagnostics, BackwardMap | None]:
     """Run normal selection and also return the accepted backward map.
 
@@ -1097,6 +1118,8 @@ def dewarp_document_with_map(
         )
     finally:
         _ACTIVE_MAP_COLLECTOR.reset(token)
+    if not diagnostics.applied and not include_identity:
+        return corrected, diagnostics, None
     backward_map = dewarp_backward_map(
         image,
         method=method,
@@ -1122,7 +1145,9 @@ def dewarp_backward_map(
     normalized = method.strip().lower()
     selected = diagnostics.selected_method
     explicit_textline_model = (
-        model if normalized == DEWARP_METHOD_TEXTLINE and selected == DEWARP_METHOD_TEXTLINE else None
+        model
+        if normalized == DEWARP_METHOD_TEXTLINE and selected == DEWARP_METHOD_TEXTLINE
+        else None
     )
     try:
         backward_map = (captured_maps or {}).get(selected)
@@ -1132,8 +1157,10 @@ def dewarp_backward_map(
                 selected,
                 explicit_textline_model=explicit_textline_model,
             )
-        if backward_map is not None and model is not None and not (
-            normalized == DEWARP_METHOD_TEXTLINE and selected == DEWARP_METHOD_TEXTLINE
+        if (
+            backward_map is not None
+            and model is not None
+            and not (normalized == DEWARP_METHOD_TEXTLINE and selected == DEWARP_METHOD_TEXTLINE)
         ):
             refinement = dewarp_model_backward_map(backward_map.output_size, model)
             backward_map = compose_backward_maps(backward_map, refinement)

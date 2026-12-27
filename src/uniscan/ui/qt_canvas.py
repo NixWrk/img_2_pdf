@@ -13,8 +13,9 @@ perspective requests. Wave coordinates use the existing DewarpModel convention:
 (normalized x, displacement/page height), with separate normalized vertical
 anchors. Overlays refer to the supplied stage INPUT image, never sampled output.
 
-``set_geometry(corners=None, curves=None)`` loads a complete geometry snapshot;
-None resets that part. Curves accepts anchored core curves, a DewarpModel, or a
+``set_geometry(corners=None, curves=None, *, outline=False)`` loads a complete
+geometry snapshot. None resets that part. In view mode, outline=True shows a
+read-only crop guide. Curves accepts anchored core curves, a DewarpModel, or a
 curvesChanged payload. A legacy single-profile model expands to three guides.
 ``set_region(rectangle_or_none)`` loads a saved protected rectangle separately.
 ``set_split_ratio(float_or_none)`` shows an optional dashed vertical spread seam
@@ -80,12 +81,15 @@ class ImageCanvas(QWidget):
     regionChanged = Signal(object)
     geometryRejected = Signal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, fit_margin=_FIT_MARGIN):
         super().__init__(parent)
+        self._fit_margin = max(_HIT_RADIUS, float(fit_margin))
         self._source: np.ndarray | None = None
         self._image = QImage()
+        self._fit_preview = QImage()
         self._mode = "view"
         self._corners = _FULL_CORNERS
+        self._outline = False
         self._curves = _DEFAULT_CURVES
         self._region = None
         self._split_ratio = None
@@ -167,7 +171,9 @@ class ImageCanvas(QWidget):
         keep_view = preserve_view and self.image_size == (width, height)
         self._cancel_gesture()
         self._source, self._image = source, display
+        self._fit_preview = QImage()
         self._corners, self._curves, self._region = _FULL_CORNERS, _DEFAULT_CURVES, None
+        self._outline = False
         self._split_ratio = None
         self._message = ""
         if keep_view:
@@ -245,7 +251,9 @@ class ImageCanvas(QWidget):
         self._cancel_gesture()
         self._source = None
         self._image = QImage()
+        self._fit_preview = QImage()
         self._corners, self._curves, self._region = _FULL_CORNERS, _DEFAULT_CURVES, None
+        self._outline = False
         self._split_ratio = None
         self._origin, self._scale, self._fitted = QPointF(), 1.0, True
         self._message = ""
@@ -255,7 +263,10 @@ class ImageCanvas(QWidget):
         if mode not in _MODES:
             raise ValueError(f"Unknown image canvas mode: {mode!r}")
         self._cancel_gesture()
+        refit = self._fitted and (self._mode == "view") != (mode == "view")
         self._mode = mode
+        if refit:
+            self.fit_image()
         instructions = {
             "view": "Drag to pan. Ctrl+wheel to zoom. F to fit.",
             "corners": "Drag page corners. Escape cancels. Middle-drag to pan.",
@@ -269,7 +280,7 @@ class ImageCanvas(QWidget):
         self.unsetCursor()
         self.update()
 
-    def set_geometry(self, corners=None, curves=None):
+    def set_geometry(self, corners=None, curves=None, *, outline=False):
         """Validate the whole snapshot before replacing any displayed geometry."""
         new_corners = _FULL_CORNERS if corners is None else self._validated_corners(corners)
         if isinstance(curves, DewarpModel):
@@ -281,6 +292,7 @@ class ImageCanvas(QWidget):
         new_curves = _DEFAULT_CURVES if curves is None else normalize_control_curves(curves)
         self._cancel_gesture()
         self._corners, self._curves = new_corners, new_curves
+        self._outline = outline and corners is not None
         self._message = ""
         self.update()
 
@@ -303,10 +315,7 @@ class ImageCanvas(QWidget):
         self._fitted = True
         width, height = self.image_size
         if width and height:
-            self._scale = min(
-                max(1.0, self.width() - 2 * _FIT_MARGIN) / width,
-                max(1.0, self.height() - 2 * _FIT_MARGIN) / height,
-            )
+            self._scale = self._fit_scale()
             self._origin = QPointF(
                 (self.width() - width * self._scale) / 2,
                 (self.height() - height * self._scale) / 2,
@@ -339,9 +348,14 @@ class ImageCanvas(QWidget):
 
     def _fit_scale(self):
         width, height = self.image_size
+        # Preserve room for handles in edit modes. Narrow comparison panes only
+        # need a small gutter between the page and the edge of the viewport.
+        margin = self._fit_margin
+        if self._mode == "view":
+            margin = min(margin, max(10, min(self.width(), self.height()) * margin / 400))
         return min(
-            max(1.0, self.width() - 2 * _FIT_MARGIN) / max(1, width),
-            max(1.0, self.height() - 2 * _FIT_MARGIN) / max(1, height),
+            max(1.0, self.width() - 2 * margin) / max(1, width),
+            max(1.0, self.height() - 2 * margin) / max(1, height),
         )
 
     def normalized_to_widget(self, point):
@@ -688,9 +702,26 @@ class ImageCanvas(QWidget):
             return
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         width, height = self.image_size
-        painter.drawImage(
-            QRectF(self._origin, QSize(width, height).toSizeF() * self._scale), self._image
-        )
+        page = QRectF(self._origin, QSize(width, height).toSizeF() * self._scale)
+        dark = palette.color(QPalette.ColorRole.Base).lightnessF() < 0.5
+        edge_color = QColor(Qt.GlobalColor.white if dark else Qt.GlobalColor.black)
+        edge_color.setAlphaF(0.1)
+        painter.fillRect(page.adjusted(-1, -1, 1, 1), edge_color)
+        display = self._image
+        # A single bilinear sample can miss fine strokes when fitting a large
+        # scan. Cache one area-downsampled view, never the interactive zooms.
+        ratio = self.devicePixelRatioF()
+        if self._fitted and self._scale * ratio < 0.5:
+            size = (page.size() * ratio).toSize().expandedTo(QSize(1, 1))
+            if self._fit_preview.size() != size:
+                self._fit_preview = self._image.scaled(
+                    size,
+                    Qt.AspectRatioMode.IgnoreAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            if not self._fit_preview.isNull():
+                display = self._fit_preview
+        painter.drawImage(page, display)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         accent = palette.color(QPalette.ColorRole.Highlight)
         edge = palette.color(QPalette.ColorRole.Light)
@@ -698,8 +729,9 @@ class ImageCanvas(QWidget):
         def draw_geometry(path, width=2, style=Qt.PenStyle.SolidLine):
             # Two contours keep guides visible on both light paper and dark scans.
             for color, stroke_width in ((edge, width + 2), (accent, width)):
-                pen = QPen(color, stroke_width, style,
-                           Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin)
+                pen = QPen(
+                    color, stroke_width, style, Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin
+                )
                 if style == Qt.PenStyle.DashLine:
                     # QPen dash lengths use stroke widths: align both contours' gaps.
                     pen.setDashPattern([4 * width / stroke_width, 2 * width / stroke_width])
@@ -711,7 +743,7 @@ class ImageCanvas(QWidget):
             path.moveTo(self.normalized_to_widget((self._split_ratio, 0)))
             path.lineTo(self.normalized_to_widget((self._split_ratio, 1)))
             draw_geometry(path, style=Qt.PenStyle.DashLine)
-        if self._mode == "corners":
+        if self._mode == "corners" or (self._mode == "view" and self._outline):
             path = QPainterPath()
             path.moveTo(self.normalized_to_widget(self._corners[0]))
             for point in self._corners[1:]:

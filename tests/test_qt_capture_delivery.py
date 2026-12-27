@@ -40,8 +40,14 @@ class CameraStub:
         return self._job()
 
     def start(self, config, **_kwargs):
-        self.state = replace(self.state, generation=self.state.generation + 1,
-                             state="streaming", active=True, busy=False, config=config)
+        self.state = replace(
+            self.state,
+            generation=self.state.generation + 1,
+            state="streaming",
+            active=True,
+            busy=False,
+            config=config,
+        )
         return self._job()
 
     def configure(self, config):
@@ -49,8 +55,13 @@ class CameraStub:
         return self._job()
 
     def stop(self):
-        self.state = replace(self.state, generation=self.state.generation + 1,
-                             state="closed", active=False, busy=False)
+        self.state = replace(
+            self.state,
+            generation=self.state.generation + 1,
+            state="closed",
+            active=False,
+            busy=False,
+        )
         return self._job()
 
     def capture_burst(self, *, shots, delay_sec):
@@ -75,8 +86,13 @@ class CameraStub:
         return None
 
     def shutdown(self):
-        self.state = replace(self.state, generation=self.state.generation + 1,
-                             state="shutdown", active=False, busy=False)
+        self.state = replace(
+            self.state,
+            generation=self.state.generation + 1,
+            state="shutdown",
+            active=False,
+            busy=False,
+        )
 
 
 @pytest.fixture(scope="module")

@@ -160,8 +160,11 @@ def gain_map(image: np.ndarray) -> np.ndarray:
     if image is None or image.size == 0 or image.ndim < 2:
         raise ValueError("DocShadow requires a non-empty image.")
     session = _load_session()
-    size = input_size(session)
-    tensor = _prepare_input(image, size)
+    return _infer_gain(session, _prepare_input(image, input_size(session)))
+
+
+def _infer_gain(session, tensor: np.ndarray) -> np.ndarray:
+    """Run the model and calculate the scalar gain at its input resolution."""
     outputs = session.run(None, {session.get_inputs()[0].name: tensor})
     if not outputs:
         raise RuntimeError("DocShadow returned no output tensor.")

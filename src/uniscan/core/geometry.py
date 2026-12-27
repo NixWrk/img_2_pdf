@@ -19,6 +19,9 @@ class BackwardMap:
 
     map_x: np.ndarray
     map_y: np.ndarray
+    # Only an expanded rotation has empty corners. Keep them distinct from
+    # coordinates clamped to an edge by an earlier perspective transform.
+    padding: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         map_x = np.asarray(self.map_x, dtype=np.float32)
@@ -29,6 +32,10 @@ class BackwardMap:
             raise ValueError("Backward maps must contain only finite coordinates.")
         object.__setattr__(self, "map_x", np.ascontiguousarray(map_x))
         object.__setattr__(self, "map_y", np.ascontiguousarray(map_y))
+        if self.padding is not None:
+            if self.padding.shape != map_x.shape:
+                raise ValueError("Padding mask must match the coordinate grid.")
+            object.__setattr__(self, "padding", np.ascontiguousarray(self.padding, dtype=bool))
 
     @property
     def output_size(self) -> tuple[int, int]:
@@ -112,6 +119,7 @@ def slice_backward_map(
     return BackwardMap(
         backward_map.map_x[y0:y1, x0:x1],
         backward_map.map_y[y0:y1, x0:x1],
+        None if backward_map.padding is None else backward_map.padding[y0:y1, x0:x1],
     )
 
 
@@ -120,19 +128,20 @@ def perspective_backward_map(image: np.ndarray, points: np.ndarray) -> BackwardM
     quad, destination, output_size = prepare_perspective_warp(image, points)
     output_to_source = cv2.getPerspectiveTransform(destination, quad)
     width, height = output_size
-    output_x, output_y = np.meshgrid(
-        np.arange(width, dtype=np.float32),
-        np.arange(height, dtype=np.float32),
-    )
-    homogeneous = output_to_source @ np.stack(
-        (output_x.reshape(-1), output_y.reshape(-1), np.ones(width * height)),
-        axis=0,
-    )
-    denominator = homogeneous[2]
+    # Evaluate one projective coordinate at a time. A dense homogeneous
+    # (3, H*W) matrix and its product alone cost 400 MiB on a 300 dpi A4.
+    x = np.arange(width, dtype=np.float64)[None, :]
+    y = np.arange(height, dtype=np.float64)[:, None]
+
+    def coordinate(row):
+        a, b, c = output_to_source[row]
+        return a * x + b * y + c
+
+    denominator = coordinate(2)
     if np.any(np.abs(denominator) < 1e-8):
         raise ValueError("Perspective transform has points at infinity.")
-    map_x = (homogeneous[0] / denominator).reshape(height, width)
-    map_y = (homogeneous[1] / denominator).reshape(height, width)
+    map_x = (coordinate(0) / denominator).astype(np.float32)
+    map_y = (coordinate(1) / denominator).astype(np.float32)
     return BackwardMap(map_x, map_y)
 
 
@@ -155,21 +164,16 @@ def rotation_backward_map(
     input_to_output[0, 2] += output_width / 2.0 - center[0]
     input_to_output[1, 2] += output_height / 2.0 - center[1]
     output_to_input = cv2.invertAffineTransform(input_to_output)
-    output_x, output_y = np.meshgrid(
-        np.arange(output_width, dtype=np.float32),
-        np.arange(output_height, dtype=np.float32),
-    )
+    output_x = np.arange(output_width, dtype=np.float32)[None, :]
+    output_y = np.arange(output_height, dtype=np.float32)[:, None]
     map_x = (
-        output_to_input[0, 0] * output_x
-        + output_to_input[0, 1] * output_y
-        + output_to_input[0, 2]
+        output_to_input[0, 0] * output_x + output_to_input[0, 1] * output_y + output_to_input[0, 2]
     )
     map_y = (
-        output_to_input[1, 0] * output_x
-        + output_to_input[1, 1] * output_y
-        + output_to_input[1, 2]
+        output_to_input[1, 0] * output_x + output_to_input[1, 1] * output_y + output_to_input[1, 2]
     )
-    return BackwardMap(map_x, map_y)
+    padding = (map_x < -0.5) | (map_y < -0.5) | (map_x >= width - 0.5) | (map_y >= height - 0.5)
+    return BackwardMap(map_x, map_y, padding)
 
 
 def compose_backward_maps(
@@ -191,7 +195,34 @@ def compose_backward_maps(
         interpolation=cv2.INTER_LINEAR,
         borderMode=cv2.BORDER_REPLICATE,
     )
-    return BackwardMap(map_x, map_y)
+    padding = output_to_input.padding
+    if input_map.padding is not None:
+        previous = cv2.remap(
+            input_map.padding.view(np.uint8),
+            output_to_input.map_x,
+            output_to_input.map_y,
+            interpolation=cv2.INTER_NEAREST,
+            borderMode=cv2.BORDER_REPLICATE,
+        ).astype(bool)
+        padding = previous if padding is None else previous | padding
+    return BackwardMap(map_x, map_y, padding)
+
+
+def paper_color(image: np.ndarray) -> tuple[float, ...]:
+    """Estimate light paper from a bounded sample, retaining its original tint."""
+    h, w = image.shape[:2]
+    sample = image[:: max(1, h // 160), :: max(1, w // 160)]
+    pixels = sample.reshape(-1, 1 if sample.ndim == 2 else sample.shape[2])
+    brightness = np.mean(pixels[:, :3], axis=1)
+    light = pixels[brightness >= np.percentile(brightness, 75)]
+    return tuple(float(value) for value in np.median(light, axis=0))
+
+
+def fill_padding(image: np.ndarray, backward_map: BackwardMap) -> np.ndarray:
+    """Fill only out-of-frame pixels in a newly sampled image."""
+    if backward_map.padding is not None:
+        image[backward_map.padding] = paper_color(image)
+    return image
 
 
 def render_backward_map(
@@ -203,13 +234,14 @@ def render_backward_map(
     """Sample authoritative pixels once through an already composed map."""
     if not isinstance(source, np.ndarray) or source.size == 0:
         raise ValueError("Backward-map source must be a non-empty image.")
-    return cv2.remap(
+    sampled = cv2.remap(
         source,
         backward_map.map_x,
         backward_map.map_y,
         interpolation=interpolation,
         borderMode=cv2.BORDER_REPLICATE,
     )
+    return fill_padding(sampled, backward_map)
 
 
 def order_quad_points(points: np.ndarray) -> np.ndarray:

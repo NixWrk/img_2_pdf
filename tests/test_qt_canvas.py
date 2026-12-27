@@ -383,7 +383,9 @@ def view_signals(canvas):
     return [
         QSignalSpy(signal)
         for signal in (
-            canvas.cornersChanged, canvas.curvesChanged, canvas.regionChanged,
+            canvas.cornersChanged,
+            canvas.curvesChanged,
+            canvas.regionChanged,
             canvas.geometryRejected,
         )
     ]
@@ -421,8 +423,9 @@ def test_same_size_refresh_preserves_view_but_resets_geometry_and_copies_pixels(
     assert all(spy.count() == 0 for spy in signals)
 
 
-@pytest.mark.parametrize("shape,preserve", [((201, 301), False), ((201, 302), True),
-                                         ((202, 301), True)])
+@pytest.mark.parametrize(
+    "shape,preserve", [((201, 301), False), ((201, 302), True), ((202, 301), True)]
+)
 def test_default_refresh_and_changed_dimensions_fit(canvas, shape, preserve):
     canvas.set_zoom(3)
     drag(canvas, QPoint(320, 240), QPoint(355, 270), Qt.MouseButton.MiddleButton)
@@ -434,8 +437,10 @@ def test_default_refresh_and_changed_dimensions_fit(canvas, shape, preserve):
     assert state["fitted"] is True
     assert state["scale"] == pytest.approx(expected_scale)
     assert state["origin"] == pytest.approx(
-        ((canvas.width() - width * expected_scale) / 2,
-         (canvas.height() - height * expected_scale) / 2)
+        (
+            (canvas.width() - width * expected_scale) / 2,
+            (canvas.height() - height * expected_scale) / 2,
+        )
     )
     assert all(spy.count() == 0 for spy in signals)
 
@@ -491,8 +496,12 @@ def test_view_snapshots_are_detached_and_do_not_restore_geometry_or_cross_cache_
                 index = len(cache)
                 canvas.set_image(np.full((201, 301, 3), index, dtype=np.uint8))
                 canvas.set_zoom(0.8 + index * 0.2)
-                drag(canvas, QPoint(320, 240), QPoint(323 + index, 244 + index),
-                     Qt.MouseButton.MiddleButton)
+                drag(
+                    canvas,
+                    QPoint(320, 240),
+                    QPoint(323 + index, 244 + index),
+                    Qt.MouseButton.MiddleButton,
+                )
                 cache[page, stage, side] = canvas.view_state()
     for key, state in reversed(tuple(cache.items())):
         canvas.set_image(np.full((201, 301, 3), 200, dtype=np.uint8))
@@ -510,16 +519,32 @@ def test_view_snapshots_are_detached_and_do_not_restore_geometry_or_cross_cache_
     assert all(spy.count() == 0 for spy in signals)
 
 
-@pytest.mark.parametrize("patch", [
-    {"size": (302, 201)}, {"size": (301, 202)}, {"size": (301,)},
-    {"size": (301.0, 201.0)}, {"scale": 0}, {"scale": -1}, {"scale": True},
-    {"scale": float("nan")}, {"scale": float("inf")}, {"scale": None},
-    {"origin": (float("nan"), 0)}, {"origin": (0, float("inf"))},
-    {"origin": (0,)}, {"origin": None}, {"fitted": "False"}, {"fitted": 1},
-    {"viewport_size": (-1, 480)}, {"viewport_size": (640, float("nan"))},
-    {"viewport_size": (640,)}, {"viewport_size": None},
-    {"scale": 1e-320, "origin": (1e308, 0)},
-])
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"size": (302, 201)},
+        {"size": (301, 202)},
+        {"size": (301,)},
+        {"size": (301.0, 201.0)},
+        {"scale": 0},
+        {"scale": -1},
+        {"scale": True},
+        {"scale": float("nan")},
+        {"scale": float("inf")},
+        {"scale": None},
+        {"origin": (float("nan"), 0)},
+        {"origin": (0, float("inf"))},
+        {"origin": (0,)},
+        {"origin": None},
+        {"fitted": "False"},
+        {"fitted": 1},
+        {"viewport_size": (-1, 480)},
+        {"viewport_size": (640, float("nan"))},
+        {"viewport_size": (640,)},
+        {"viewport_size": None},
+        {"scale": 1e-320, "origin": (1e308, 0)},
+    ],
+)
 def test_invalid_cached_state_is_rejected_atomically_without_signals(canvas, patch):
     canvas.set_zoom(1.4)
     saved = canvas.view_state()
@@ -550,9 +575,14 @@ def test_empty_canvas_cannot_restore_and_equal_sized_reload_after_clear_fits(can
 
 
 @pytest.mark.parametrize("action", ["refresh", "restore"])
-@pytest.mark.parametrize("mode,point", [
-    ("corners", (0, 0)), ("waves", (0.5, 0.5)), ("region", (0.2, 0.2)),
-])
+@pytest.mark.parametrize(
+    "mode,point",
+    [
+        ("corners", (0, 0)),
+        ("waves", (0.5, 0.5)),
+        ("region", (0.2, 0.2)),
+    ],
+)
 def test_refresh_or_restore_cancels_pending_geometry_edit(canvas, action, mode, point):
     canvas.set_region((0.2, 0.2, 0.8, 0.8))
     canvas.set_mode(mode)

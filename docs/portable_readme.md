@@ -8,9 +8,10 @@ objects from an imported PDF.
 ## Start UniScan
 
 1. Extract the complete ZIP into a user-writable directory and keep its contents together.
-2. Run `uniscan.exe doctor`. Required checks must report `ok`; unavailable optional model features
+2. Run `uniscan.exe doctor --gui-runtime`. Required checks must report `ok`. Optional model features
    may be reported as warnings.
-3. Run `uniscan.exe` to open the GUI.
+3. Run `uniscan.exe` to open the Qt workspace. **File → About UniScan…** shows
+   **Qt · Book edition** and the path of the running executable.
 4. For headless conversion, run:
 
    ```powershell
@@ -47,10 +48,21 @@ Processing is local. Recoverable GUI sessions and the processing cache are store
 `%LOCALAPPDATA%\UniScan`. Only one UniScan process can own the shared autosave session at a time;
 a second instance exits with a clear startup error instead of writing the same state concurrently.
 
-Fast preview is approximate. `Apply preview to pages` computes and commits the full-resolution result
-in the background. Export uses the last committed pixels for each page, so changing processing
-controls without applying them does not silently alter an export. If A4 or Letter layout was
-applied at one DPI, reapply it before exporting at another DPI.
+Add pages or use Camera, inspect the processed result, then choose Export PDF or Export images.
+Use **Compare** to check the original alongside the result. Choose **Clean text** under
+**Appearance** to even out the paper background. **Apply to all…** keeps the geometry and
+lighting settings of each page. The equivalent command-line option is `--mode clean-text`.
+When an automatic crop risks cutting off text, check the page edges or choose **Keep full
+source**. If the editor cannot verify a recovered result, review it and choose **Reprocess page**.
+For a small PDF select the sharing profile. Choose lossless for fine detail or future editing.
+The editor saves completed changes automatically and pauses export while a draft needs attention.
+A5, A4 and Letter pages use the DPI selected when rendering the layout.
+
+Use **File → Add book…** (`Ctrl+Shift+B`) to split detected spreads and prepare the
+new pages for A5 with 10 mm margins. Review each seam against the source file. Check
+handwriting, stamps and page numbers in **Compare**. **Appearance → Book** also works
+on existing pages and respects their chosen paper size. Use **Natural** if cleanup
+affects a printed border. In the CLI, try `--mode book --two-page --detect`.
 
 ## Model backends
 

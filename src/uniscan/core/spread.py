@@ -117,8 +117,7 @@ def detect_spread_gutter(
     blurred = cv2.GaussianBlur(normalized, (5, 5), 0)
 
     # Vertical-edge response over the full image height (used for edge-continuity scoring).
-    sobel_full = cv2.Sobel(blurred, cv2.CV_32F, dx=1, dy=0, ksize=3)
-    abs_sobel_full = np.abs(sobel_full)
+    abs_sobel_full = np.abs(cv2.Sobel(blurred, cv2.CV_32F, dx=1, dy=0, ksize=3))
 
     # Restrict column profiles to the vertical middle so binding shadow / page curl don't dominate.
     top = int(round(height * 0.10))
@@ -131,16 +130,17 @@ def detect_spread_gutter(
     column_means = band.astype(np.float32).mean(axis=0)
     darkness_full = 255.0 - column_means
 
-    # 2. Vertical-edge density per column within the central band.
-    edge_band = abs_sobel_full[top:bottom, :]
-    edge_full = edge_band.mean(axis=0)
+    # 2. Aligned letters also have strong vertical edges, but unlike a binding
+    # they change brightness repeatedly down the column. Discount those edges.
+    vertical_edges = abs_sobel_full[top:bottom, low:high].mean(axis=0)
+    horizontal_edges = np.abs(cv2.Sobel(band[:, low:high], cv2.CV_32F, dx=0, dy=1, ksize=3))
+    band_edge = np.maximum(0.0, vertical_edges - horizontal_edges.mean(axis=0))
 
     # 3. Content (ink) density per column — Otsu binarization then ratio of ink pixels.
     _, otsu = cv2.threshold(band, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
     content_full = otsu.astype(np.float32).mean(axis=0) / 255.0  # in [0, 1]
 
     band_darkness = darkness_full[low:high]
-    band_edge = edge_full[low:high]
     n = band_darkness.size
     norm_darkness = _normalized(band_darkness)
     norm_edge = _normalized(band_edge)

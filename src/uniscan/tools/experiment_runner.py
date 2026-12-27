@@ -18,9 +18,12 @@ from uniscan.core.processing import PageProcessingRequest, process_document_page
 from uniscan.io import imread_unicode, imwrite_unicode
 from uniscan.session import ProcessingRecipe
 from uniscan.tools.model_tournament import (
-    load_model_tournament_manifest, model_tournament_manifest_identity_sha256,
-    run_model_tournament, _safe_relative_path,
-    _candidate_metadata, _candidate_output,
+    load_model_tournament_manifest,
+    model_tournament_manifest_identity_sha256,
+    run_model_tournament,
+    _safe_relative_path,
+    _candidate_metadata,
+    _candidate_output,
 )
 from uniscan.tools.standard_geometry import sha256_file
 
@@ -42,20 +45,35 @@ PROFILES = {
 
 
 def _json(path: Path, payload: object) -> None:
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
-                    encoding="utf-8")
+    path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )
 
 
 def _request(profile: str) -> PageProcessingRequest:
-    if profile in {"lighting-classical", "lighting-docshadow", "lighting-docshadow-half", "lighting-auto"}:
-        method = {"lighting-classical": "classical", "lighting-auto": "auto"}.get(profile, "docshadow")
-        return PageProcessingRequest(shadow_method=method,
-                                     shadow_strength=0.5 if profile.endswith("-half") else 1)
+    if profile in {
+        "lighting-classical",
+        "lighting-docshadow",
+        "lighting-docshadow-half",
+        "lighting-auto",
+    }:
+        method = {"lighting-classical": "classical", "lighting-auto": "auto"}.get(
+            profile, "docshadow"
+        )
+        return PageProcessingRequest(
+            shadow_method=method, shadow_strength=0.5 if profile.endswith("-half") else 1
+        )
     if profile.startswith("geometry-"):
-        method = {"geometry-auto": "auto", "geometry-uvdoc": "uvdoc", "geometry-textline": "textline"}[profile]
+        method = {
+            "geometry-auto": "auto",
+            "geometry-uvdoc": "uvdoc",
+            "geometry-textline": "textline",
+        }[profile]
         return PageProcessingRequest(dewarp_method=method, deskew_method="hybrid")
     if profile.startswith("pipeline-"):
-        return PageProcessingRequest(dewarp_method="auto", deskew_method="hybrid", shadow_method="auto")
+        return PageProcessingRequest(
+            dewarp_method="auto", deskew_method="hybrid", shadow_method="auto"
+        )
     return PageProcessingRequest()
 
 
@@ -81,10 +99,13 @@ def _process(image: np.ndarray, profile: str) -> tuple[np.ndarray, object]:
         return bgr, {"applied": True, "reason": "experimental_direct_model_pixels"}
     if profile == "pipeline-lighting-first":
         lighting = process_document_page(image, PageProcessingRequest(shadow_method="auto"))
-        geometry = process_document_page(lighting.image, PageProcessingRequest(
-            dewarp_method="auto", deskew_method="hybrid"))
-        return geometry.image, {"lighting": asdict(lighting.diagnostics),
-                                "geometry": asdict(geometry.diagnostics)}
+        geometry = process_document_page(
+            lighting.image, PageProcessingRequest(dewarp_method="auto", deskew_method="hybrid")
+        )
+        return geometry.image, {
+            "lighting": asdict(lighting.diagnostics),
+            "geometry": asdict(geometry.diagnostics),
+        }
     result = process_document_page(image, _request(profile))
     return result.image, asdict(result.diagnostics)
 
@@ -114,36 +135,58 @@ def preservation_evidence(corpus_dir: Path, candidates: dict[str, Path]) -> dict
             output = imread_unicode(output_path)
             if source is None or reference is None or output is None:
                 raise ValueError(f"Cannot decode preservation case {case['id']}")
-            record = {"id": case["id"], "outputSha256": sha256_file(output_path),
-                      "cleanInputControl": bool(np.array_equal(source, reference))}
+            record = {
+                "id": case["id"],
+                "outputSha256": sha256_file(output_path),
+                "cleanInputControl": bool(np.array_equal(source, reference)),
+            }
             if output.shape != reference.shape:
                 record["status"] = "not-comparable-without-registration"
             else:
-                gray_reference = reference if reference.ndim == 2 else cv2.cvtColor(reference, cv2.COLOR_BGR2GRAY)
-                gray_output = output if output.ndim == 2 else cv2.cvtColor(output, cv2.COLOR_BGR2GRAY)
+                gray_reference = (
+                    reference
+                    if reference.ndim == 2
+                    else cv2.cvtColor(reference, cv2.COLOR_BGR2GRAY)
+                )
+                gray_output = (
+                    output if output.ndim == 2 else cv2.cvtColor(output, cv2.COLOR_BGR2GRAY)
+                )
                 dark = gray_reference < 96
-                record.update(status="same-canvas-pixel-proxies",
-                    darkPixelRecallProxy=float(np.mean(gray_output[dark] < 128)) if dark.any() else None,
-                    newlyClippedFraction=float(np.mean((gray_output >= 254) & (gray_reference < 250))))
+                record.update(
+                    status="same-canvas-pixel-proxies",
+                    darkPixelRecallProxy=float(np.mean(gray_output[dark] < 128))
+                    if dark.any()
+                    else None,
+                    newlyClippedFraction=float(
+                        np.mean((gray_output >= 254) & (gray_reference < 250))
+                    ),
+                )
                 if reference.ndim == 3 and reference.shape[2] == 3:
                     ref_lab = cv2.cvtColor(reference, cv2.COLOR_BGR2LAB).astype(np.float32)
                     out_lab = cv2.cvtColor(output, cv2.COLOR_BGR2LAB).astype(np.float32)
-                    record["meanLabChromaAbsoluteError"] = float(np.mean(np.abs(ref_lab[..., 1:] - out_lab[..., 1:])))
+                    record["meanLabChromaAbsoluteError"] = float(
+                        np.mean(np.abs(ref_lab[..., 1:] - out_lab[..., 1:]))
+                    )
                 if record["cleanInputControl"]:
                     delta = np.abs(output.astype(np.float32) - source.astype(np.float32))
                     record["cleanInputMeanAbsoluteChange"] = float(delta.mean())
-                    record["cleanInputChangedPixelFraction"] = float(np.mean(
-                        np.any(delta > 0, axis=2) if delta.ndim == 3 else delta > 0))
+                    record["cleanInputChangedPixelFraction"] = float(
+                        np.mean(np.any(delta > 0, axis=2) if delta.ndim == 3 else delta > 0)
+                    )
             records.append(record)
         results[name] = records
-    return {"schemaVersion": 1, "candidates": results,
-            "limitations": "Pixel proxies, not OCR correctness or proof of glyph preservation. "
-                            "Geometry requires registration and independent ground-truth text; "
-                            "human review and measured correction time remain required."}
+    return {
+        "schemaVersion": 1,
+        "candidates": results,
+        "limitations": "Pixel proxies, not OCR correctness or proof of glyph preservation. "
+        "Geometry requires registration and independent ground-truth text; "
+        "human review and measured correction time remain required.",
+    }
 
 
-def run_experiment_candidate(*, corpus_dir: Path, output_dir: Path, profile: str,
-                             on_progress=None) -> Path:
+def run_experiment_candidate(
+    *, corpus_dir: Path, output_dir: Path, profile: str, on_progress=None
+) -> Path:
     """Publish a candidate only after every input was processed successfully."""
     if profile not in PROFILES:
         raise ValueError(f"Unknown experimental profile: {profile}")
@@ -153,7 +196,11 @@ def run_experiment_candidate(*, corpus_dir: Path, output_dir: Path, profile: str
     if destination.exists() and (not destination.is_dir() or any(destination.iterdir())):
         raise ValueError(f"Experiment candidate directory must be empty: {destination}")
     models = {}
-    needs_shadow = profile in {"lighting-docshadow", "lighting-docshadow-half", "lighting-direct-rgb"}
+    needs_shadow = profile in {
+        "lighting-docshadow",
+        "lighting-docshadow-half",
+        "lighting-direct-rgb",
+    }
     if needs_shadow:
         if not docshadow.is_available():
             raise RuntimeError("DocShadow model/runtime is unavailable; this candidate cannot run.")
@@ -162,8 +209,15 @@ def run_experiment_candidate(*, corpus_dir: Path, output_dir: Path, profile: str
         if not uvdoc.is_available():
             raise RuntimeError("UVDoc model/runtime is unavailable; this candidate cannot run.")
         models["uvdoc"] = uvdoc.model_identity()
-    if profile in {"lighting-auto", "geometry-auto", "pipeline-geometry-first", "pipeline-lighting-first"}:
-        models["docshadow"] = docshadow.model_identity() if docshadow.is_available() else "unavailable"
+    if profile in {
+        "lighting-auto",
+        "geometry-auto",
+        "pipeline-geometry-first",
+        "pipeline-lighting-first",
+    }:
+        models["docshadow"] = (
+            docshadow.model_identity() if docshadow.is_available() else "unavailable"
+        )
         models["uvdoc"] = uvdoc.model_identity() if uvdoc.is_available() else "unavailable"
     destination.mkdir(parents=True, exist_ok=True)
     outputs = {}
@@ -179,25 +233,39 @@ def run_experiment_candidate(*, corpus_dir: Path, output_dir: Path, profile: str
         path = destination / relative
         if not imwrite_unicode(path, pixels):
             raise RuntimeError(f"Cannot write experiment output: {path}")
-        outputs[case["id"]] = {"path": relative, "latencyMs": latency,
-                               "inputSha256": sha256_file(source), "outputSha256": sha256_file(path),
-                               "diagnostics": diagnostics}
+        outputs[case["id"]] = {
+            "path": relative,
+            "latencyMs": latency,
+            "inputSha256": sha256_file(source),
+            "outputSha256": sha256_file(path),
+            "diagnostics": diagnostics,
+        }
         if on_progress:
             on_progress(index + 1, len(manifest["cases"]), case["id"])
     metadata = {
-        "schemaVersion": 1, "name": profile, "delivery": "experiment-only",
-        "license": "record-model-terms-separately", "modelIdentity": json.dumps(models, sort_keys=True) if models else "no-neural-weights",
+        "schemaVersion": 1,
+        "name": profile,
+        "delivery": "experiment-only",
+        "license": "record-model-terms-separately",
+        "modelIdentity": json.dumps(models, sort_keys=True) if models else "no-neural-weights",
         "models": models,
-        "profile": profile, "description": PROFILES[profile],
-        "executionOrder": "lighting,geometry" if profile == "pipeline-lighting-first" else "profile-defined",
+        "profile": profile,
+        "description": PROFILES[profile],
+        "executionOrder": "lighting,geometry"
+        if profile == "pipeline-lighting-first"
+        else "profile-defined",
         "recipe": ProcessingRecipe.from_request(_request(profile)).to_payload(),
         "implementationSha256": _implementation_identity(),
         "sourceManifestSha256": sha256_file(corpus / "manifest.json"),
         "sourceManifestIdentitySha256": model_tournament_manifest_identity_sha256(manifest),
-        "runtime": {"python": sys.version.split()[0], "platform": platform.platform(),
-                    "opencv": cv2.__version__, "numpy": np.__version__,
-                    "timing": "wall-clock processing only; first case includes lazy model initialization",
-                    "memory": "not measured; Python allocation is not total model memory"},
+        "runtime": {
+            "python": sys.version.split()[0],
+            "platform": platform.platform(),
+            "opencv": cv2.__version__,
+            "numpy": np.__version__,
+            "timing": "wall-clock processing only; first case includes lazy model initialization",
+            "memory": "not measured; Python allocation is not total model memory",
+        },
         "outputs": outputs,
     }
     path = destination / "candidate.json"
@@ -205,9 +273,15 @@ def run_experiment_candidate(*, corpus_dir: Path, output_dir: Path, profile: str
     return path
 
 
-def run_experiment(*, corpus_dir: Path, output_dir: Path, profiles: list[str],
-                   external_candidates: dict[str, Path] | None = None, review_seed: int = 0,
-                   on_progress=None) -> Path:
+def run_experiment(
+    *,
+    corpus_dir: Path,
+    output_dir: Path,
+    profiles: list[str],
+    external_candidates: dict[str, Path] | None = None,
+    review_seed: int = 0,
+    on_progress=None,
+) -> Path:
     """Run profiles, attach external outputs, score, and prepare blind human review."""
     from uniscan.tools.experiment_review import create_experiment_review
 
@@ -228,8 +302,9 @@ def run_experiment(*, corpus_dir: Path, output_dir: Path, profiles: list[str],
     for profile in profiles:
         path = destination / "candidates" / profile
         try:
-            run_experiment_candidate(corpus_dir=corpus, output_dir=path, profile=profile,
-                                     on_progress=on_progress)
+            run_experiment_candidate(
+                corpus_dir=corpus, output_dir=path, profile=profile, on_progress=on_progress
+            )
             candidates[profile] = path
         except (OSError, RuntimeError, ValueError) as exc:
             failures[profile] = str(exc)
@@ -237,20 +312,37 @@ def run_experiment(*, corpus_dir: Path, output_dir: Path, profiles: list[str],
     review = None
     winner = None
     if candidates:
-        report = run_model_tournament(corpus_dir=corpus, output_path=report_path, candidates=candidates)
+        report = run_model_tournament(
+            corpus_dir=corpus, output_path=report_path, candidates=candidates
+        )
         winner = report.winner
-        eligible = {candidate.name: candidates[candidate.name]
-                    for candidate in report.candidates if candidate.eligible}
-        failures.update({candidate.name: candidate.error for candidate in report.candidates
-                         if not candidate.eligible})
+        eligible = {
+            candidate.name: candidates[candidate.name]
+            for candidate in report.candidates
+            if candidate.eligible
+        }
+        failures.update(
+            {
+                candidate.name: candidate.error
+                for candidate in report.candidates
+                if not candidate.eligible
+            }
+        )
         if eligible:
             _json(destination / "preservation.json", preservation_evidence(corpus, eligible))
-            review = create_experiment_review(corpus_dir=corpus, candidates=eligible,
-                                             output_dir=destination / "review", seed=review_seed)
+            review = create_experiment_review(
+                corpus_dir=corpus,
+                candidates=eligible,
+                output_dir=destination / "review",
+                seed=review_seed,
+            )
     summary = {
-        "schemaVersion": 1, "corpus": str(corpus), "profiles": profiles,
+        "schemaVersion": 1,
+        "corpus": str(corpus),
+        "profiles": profiles,
         "externalCandidates": {name: str(path) for name, path in external_candidates.items()},
-        "failures": failures, "metricWinner": winner,
+        "failures": failures,
+        "metricWinner": winner,
         "tournament": "tournament.json" if candidates else None,
         "review": str(review.relative_to(destination)) if review else None,
         "preservation": "preservation.json" if review else None,

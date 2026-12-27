@@ -9,14 +9,16 @@ import numpy as np
 
 PAGE_LAYOUT_NONE = "none"
 PAGE_LAYOUT_A4 = "a4"
+PAGE_LAYOUT_A5 = "a5"
 PAGE_LAYOUT_LETTER = "letter"
-PAGE_LAYOUT_CHOICES = (PAGE_LAYOUT_NONE, PAGE_LAYOUT_A4, PAGE_LAYOUT_LETTER)
+PAGE_LAYOUT_CHOICES = (PAGE_LAYOUT_NONE, PAGE_LAYOUT_A4, PAGE_LAYOUT_A5, PAGE_LAYOUT_LETTER)
 HORIZONTAL_ALIGNMENTS = ("left", "center", "right")
 VERTICAL_ALIGNMENTS = ("top", "center", "bottom")
 DEFAULT_MAX_LAYOUT_PIXELS = 150_000_000
 
 _PAGE_SIZE_MM = {
     PAGE_LAYOUT_A4: (210.0, 297.0),
+    PAGE_LAYOUT_A5: (148.0, 210.0),
     PAGE_LAYOUT_LETTER: (215.9, 279.4),
 }
 
@@ -106,6 +108,58 @@ def _aligned_offset(extra: int, alignment: str) -> int:
     return extra // 2
 
 
+def _book_box(image: np.ndarray) -> ContentBox:
+    """Trim only pure white, retaining even a single pale pencil stroke.
+
+    Limit the crop on sparse pages. A folio, a stamp or a short heading on
+    an otherwise empty page must not be enlarged to fill the whole sheet.
+    """
+    height, width = image.shape[:2]
+    white = (255,) * (image.shape[2] if image.ndim == 3 else 1)
+    remaining = cv2.bitwise_not(cv2.inRange(image, white, white))
+    x, y, w, h = cv2.boundingRect(remaining)
+    if not w or not h:
+        return ContentBox(0, 0, width, height)
+    left = min(x, width // 12)
+    top = min(y, height // 12)
+    right = max(x + w, width - width // 12)
+    bottom = max(y + h, height - height // 12)
+    return ContentBox(left, top, right - left, bottom - top)
+
+
+def _print_center(profile: np.ndarray) -> float:
+    """Estimate the centre of a substantial printed block, ignoring isolated marks."""
+    size = len(profile)
+    mass = np.cumsum(profile, dtype=np.float64)
+    if mass[-1] == 0:
+        return size / 2
+    left, right = np.searchsorted(mass, mass[-1] * np.array([0.01, 0.99]))
+    # A short title, a corner seal or a solitary folio belongs in its original
+    # position. There is too little evidence to infer the width of the body.
+    if right - left < 0.55 * size:
+        return size / 2
+    return float(np.clip((left + right + 1) / 2, 0.44 * size, 0.56 * size))
+
+
+def _book_position(crop: np.ndarray, align_x: str, align_y: str) -> tuple[float, float]:
+    gray = _gray(crop)
+    height, width = gray.shape
+    mask = cv2.compare(gray, 180, cv2.CMP_LT)
+    if not 0.005 < cv2.countNonZero(mask) / mask.size < 0.45:
+        return width / 2, height / 2
+
+    # Cap the influence of heavy rules. Only the centre uses this estimate.
+    # Every remaining pixel, including marks outside this block, is placed.
+    def center(axis: int, length: int) -> float:
+        counts = cv2.reduce(mask, axis, cv2.REDUCE_SUM, dtype=cv2.CV_32S).ravel()
+        return _print_center(np.minimum(counts, 255 * length * 0.05))
+
+    return (
+        center(0, height) if align_x == "center" else width / 2,
+        center(1, width) if align_y == "center" else height / 2,
+    )
+
+
 def _is_binary_grayscale(image: np.ndarray) -> bool:
     """Recognize a two-tone uint8 image without allocating a full-size sort buffer."""
     if image.ndim != 2 or image.dtype != np.uint8:
@@ -123,6 +177,7 @@ def layout_document_page(
     horizontal_alignment: str = "center",
     vertical_alignment: str = "center",
     max_pixels: int = DEFAULT_MAX_LAYOUT_PIXELS,
+    preserve_marks: bool = False,
 ) -> tuple[np.ndarray, PageLayoutDiagnostics]:
     """Place detected content on a standard page with reproducible margins and alignment."""
     normalized = method.strip().lower()
@@ -163,18 +218,30 @@ def layout_document_page(
             f"({target_pixels:,} pixels), above the safe output limit of "
             f"{pixel_limit:,} pixels. Reduce output PDF DPI."
         )
-    content_box, confidence, content_reason = detect_content_box(image)
     margin_px = int(round(margin_mm * dpi / 25.4))
     available_width = target_width - 2 * margin_px
     available_height = target_height - 2 * margin_px
     if available_width < 1 or available_height < 1:
         raise ValueError("Page margin leaves no printable content area.")
 
+    if preserve_marks:
+        content_box, confidence, content_reason = _book_box(image), 1.0, "preserve_marks"
+    else:
+        content_box, confidence, content_reason = detect_content_box(image)
     crop = image[
         content_box.y : content_box.y + content_box.height,
         content_box.x : content_box.x + content_box.width,
     ]
-    scale = min(available_width / crop.shape[1], available_height / crop.shape[0])
+    height, width = crop.shape[:2]
+    cx, cy = width / 2, height / 2
+    if preserve_marks:
+        cx, cy = _book_position(crop, horizontal_alignment, vertical_alignment)
+    # Fit the longer half on each side of the centre. This leaves real blank
+    # paper opposite a wide gutter instead of cutting through a marginal note.
+    scale = min(
+        available_width / (2 * max(cx, width - cx)),
+        available_height / (2 * max(cy, height - cy)),
+    )
     resized_width = max(1, int(round(crop.shape[1] * scale)))
     resized_height = max(1, int(round(crop.shape[0] * scale)))
     is_binary = _is_binary_grayscale(crop)
@@ -190,6 +257,16 @@ def layout_document_page(
         canvas = np.full((target_height, target_width, image.shape[2]), 255, dtype=image.dtype)
     x = margin_px + _aligned_offset(available_width - resized_width, horizontal_alignment)
     y = margin_px + _aligned_offset(available_height - resized_height, vertical_alignment)
+    if cx != width / 2:
+        x = max(
+            margin_px,
+            min(round(target_width / 2 - cx * scale), target_width - margin_px - resized_width),
+        )
+    if cy != height / 2:
+        y = max(
+            margin_px,
+            min(round(target_height / 2 - cy * scale), target_height - margin_px - resized_height),
+        )
     canvas[y : y + resized_height, x : x + resized_width] = resized
     return canvas, PageLayoutDiagnostics(
         method=normalized,

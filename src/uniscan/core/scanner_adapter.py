@@ -19,6 +19,7 @@ from .geometry import (
     prepare_perspective_warp,
     warp_perspective_from_points,
 )
+from .page_edges import refine_clipped_page
 
 DETECTOR_BACKEND_CAMSCAN = "camscan"
 DETECTOR_BACKEND_OPENCV = "opencv_quad"
@@ -513,7 +514,7 @@ def _find_hybrid_contour(image: np.ndarray) -> np.ndarray | None:
     """Prefer a real four-edge quad, then fall back to weaker estimators."""
     quad = _find_quad_contour(image)
     if quad is not None:
-        return quad
+        return refine_clipped_page(image, quad)
     hough = _find_hough_quad_contour(image)
     if hough is not None:
         return hough

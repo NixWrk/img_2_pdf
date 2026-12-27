@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import stat
 from pathlib import Path
 from typing import BinaryIO
@@ -10,6 +12,7 @@ from typing import BinaryIO
 from uniscan.storage import PageStore
 
 from .capture_session import CaptureSession
+from .processing_transaction import recover_processing
 
 
 class SessionInUseError(RuntimeError):
@@ -121,14 +124,110 @@ def default_state_dir() -> Path:
     return Path.home() / ".uniscan"
 
 
+def document_directory(root: Path, key: str) -> Path:
+    """Resolve a catalog key without accepting paths from the catalog."""
+    if key == "original":
+        return root
+    if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{16}", key):
+        raise ValueError("Invalid preserved document identifier")
+    directory = root / "documents" / key
+    if directory.resolve() != root.resolve() / "documents" / key:
+        raise ValueError("Document directory escapes autosave storage")
+    return directory
+
+
+def read_document_index(root: Path) -> tuple[str, dict[str, str]]:
+    path = root / "documents.json"
+    try:
+        index = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return "original", {}
+    if not isinstance(index, dict) or index.get("schemaVersion") != 1:
+        raise ValueError("Unsupported preserved document index")
+    active, preserved = index.get("active"), index.get("preserved")
+    document_directory(root, active)
+    if not isinstance(preserved, dict) or active in preserved:
+        raise ValueError("Invalid preserved document index")
+    for key, label in preserved.items():
+        document_directory(root, key)
+        if not isinstance(label, str):
+            raise ValueError("Invalid preserved document name")
+    return active, preserved
+
+
 def default_autosave_path() -> Path:
-    return default_state_dir() / "autosave.json"
+    root = default_state_dir()
+    active, _ = read_document_index(root)
+    return document_directory(root, active) / "autosave.json"
+
+
+def _empty_draft_file(path: Path, schema: int) -> bool:
+    if not path.exists():
+        return True
+    try:
+        if path.stat().st_size > 4 * 1024 * 1024:
+            return False
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return (
+        isinstance(data, dict)
+        and data.get("schemaVersion") == schema
+        and data.get("pages") == {}
+        and data.get("splits", {}) == {}
+        and data.get("legacyRecovery", {}) == {}
+    )
+
+
+def prepare_document_open(root: Path, manifest: Path, *, require_manifest=False):
+    """Recover and check the existing checkpoint while its root lock is held."""
+    directory = manifest.parent
+    recover_processing(directory)
+    indexed = (root / "documents.json").is_file()
+    drafts = directory / "application_drafts.json"
+    if not manifest.is_file():
+        # An empty Tk session can leave its empty legacy sidecar behind.
+        if (
+            indexed
+            or require_manifest
+            or not _empty_draft_file(drafts, 2)
+            or not _empty_draft_file(directory / "stage_drafts.json", 1)
+            or any((directory / "sessions").glob("*/pages/*"))
+        ):
+            raise ValueError(f"Cannot open document. Its autosave is missing at {manifest}")
+    elif not drafts.is_file():
+        # Tk and older standalone manifests legitimately predate controller
+        # sidecars. Every catalog entry has been checkpointed by the controller.
+        metadata = json.loads(manifest.read_text(encoding="utf-8"))
+        if not isinstance(metadata, dict):
+            raise ValueError(f"Invalid document manifest at {manifest}")
+        if indexed or metadata.get("applicationDraftsRequired") is True:
+            raise ValueError(
+                f"Cannot open document. Its application drafts are missing at {drafts}"
+            )
 
 
 def acquire_autosave_lock(manifest_path: Path | None = None) -> AutosaveSessionLock:
     """Acquire the single-writer lock associated with an autosave manifest."""
     manifest = Path(manifest_path) if manifest_path is not None else default_autosave_path()
-    return AutosaveSessionLock.acquire(manifest.with_name("autosave.lock"))
+    directory = manifest.parent
+    root = directory
+    if (
+        directory.parent.name == "documents"
+        and re.fullmatch(r"[0-9a-f]{16}", directory.name)
+        and (directory.parent.parent / "documents.json").is_file()
+    ):
+        root = directory.parent.parent
+    lock = AutosaveSessionLock.acquire(root / "autosave.lock")
+    try:
+        active, _ = read_document_index(root)
+        if document_directory(root, active) != directory:
+            raise SessionInUseError("The active document changed while opening. Reopen UniScan.")
+        prepare_document_open(root, manifest)
+        return lock
+    except BaseException:
+        lock.release()
+        raise
 
 
 def create_persistent_session(state_dir: Path | None = None) -> CaptureSession:

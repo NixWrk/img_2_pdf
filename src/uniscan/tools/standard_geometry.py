@@ -15,21 +15,160 @@ from uniscan.io import imread_unicode, imwrite_unicode
 
 
 DOCUNET_OCR_SETTING_1 = frozenset(
-    {1, 2, 3, 4, 5, 6, 7, 9, 10, 21, 22, 23, 24, 27, 30, 31, 32, 36, 38, 40,
-     41, 44, 45, 46, 47, 48, 50, 51, 52, 53}
+    {
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        9,
+        10,
+        21,
+        22,
+        23,
+        24,
+        27,
+        30,
+        31,
+        32,
+        36,
+        38,
+        40,
+        41,
+        44,
+        45,
+        46,
+        47,
+        48,
+        50,
+        51,
+        52,
+        53,
+    }
 )
 DOCUNET_OCR_SETTING_2 = frozenset(
-    {1, 9, 10, 12, 19, 20, 21, 22, 23, 24, 30, 31, 32, 34, 35, 36, 37, 38, 39,
-     40, 44, 45, 46, 47, 49}
+    {
+        1,
+        9,
+        10,
+        12,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        30,
+        31,
+        32,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        44,
+        45,
+        46,
+        47,
+        49,
+    }
 )
 DIR300_OCR = frozenset(
     {
-        5, 7, 8, 10, 12, 27, 28, 29, 31, 36, 53, 55, 60, 61, 62, 63, 64, 65,
-        66, 67, 68, 69, 70, 71, 72, 73, 74, 85, 94, 96, 103, 107, 108, 111,
-        115, 126, 128, 129, 130, 133, 135, 139, 140, 148, 149, 151, 159, 160,
-        161, 162, 163, 164, 165, 166, 167, 169, 170, 173, 174, 177, 201, 202,
-        203, 205, 217, 218, 222, 223, 225, 227, 228, 237, 238, 239, 264, 265,
-        266, 271, 273, 277, 278, 285, 286, 288, 291, 294, 295, 296, 298, 300,
+        5,
+        7,
+        8,
+        10,
+        12,
+        27,
+        28,
+        29,
+        31,
+        36,
+        53,
+        55,
+        60,
+        61,
+        62,
+        63,
+        64,
+        65,
+        66,
+        67,
+        68,
+        69,
+        70,
+        71,
+        72,
+        73,
+        74,
+        85,
+        94,
+        96,
+        103,
+        107,
+        108,
+        111,
+        115,
+        126,
+        128,
+        129,
+        130,
+        133,
+        135,
+        139,
+        140,
+        148,
+        149,
+        151,
+        159,
+        160,
+        161,
+        162,
+        163,
+        164,
+        165,
+        166,
+        167,
+        169,
+        170,
+        173,
+        174,
+        177,
+        201,
+        202,
+        203,
+        205,
+        217,
+        218,
+        222,
+        223,
+        225,
+        227,
+        228,
+        237,
+        238,
+        239,
+        264,
+        265,
+        266,
+        271,
+        273,
+        277,
+        278,
+        285,
+        286,
+        288,
+        291,
+        294,
+        295,
+        296,
+        298,
+        300,
     }
 )
 
@@ -52,9 +191,7 @@ class StandardGeometryProfile:
 
 def _docunet_case_ids(document_count: int = 65) -> tuple[str, ...]:
     return tuple(
-        f"{document}_{view}"
-        for document in range(1, document_count + 1)
-        for view in (1, 2)
+        f"{document}_{view}" for document in range(1, document_count + 1) for view in (1, 2)
     )
 
 
@@ -84,9 +221,7 @@ def _docunet_profile(profile_id: str, *, document_count: int) -> StandardGeometr
 
 
 STANDARD_GEOMETRY_PROFILES: dict[str, StandardGeometryProfile] = {
-    "docunet-corrected": _docunet_profile(
-        "docunet-corrected", document_count=65
-    ),
+    "docunet-corrected": _docunet_profile("docunet-corrected", document_count=65),
     # The official DvD result archive stops at document 64. Keep that published
     # coverage explicit so DvD can be compared with complete 128-case outputs
     # without weakening the canonical 130-case DocUNet profile.
@@ -220,12 +355,8 @@ def import_standard_geometry_corpus(
         raise ValueError(f"Unknown standard geometry profile: {profile_id}") from exc
     distorted_root = Path(distorted_dir).resolve(strict=True)
     reference_root = Path(reference_dir).resolve(strict=True)
-    distorted_hash, distorted_verified = _verified_tree(
-        distorted_root, expected_distorted_sha256
-    )
-    reference_hash, reference_verified = _verified_tree(
-        reference_root, expected_reference_sha256
-    )
+    distorted_hash, distorted_verified = _verified_tree(distorted_root, expected_distorted_sha256)
+    reference_hash, reference_verified = _verified_tree(reference_root, expected_reference_sha256)
     distorted_index = _file_index(distorted_root)
     reference_index = _file_index(reference_root)
 

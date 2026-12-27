@@ -4,6 +4,7 @@ The shell may call set_active() on tab changes and shutdown() on application
 close. on_pages is invoked only by the GUI-thread poll, after a complete capture.
 Connect it to the main controller's add_images command, not directly to sessions.
 Return None/True to acknowledge delivery, or False to retain the batch for retry.
+A returned job ID defers acknowledgement until finish_delivery receives its outcome.
 """
 
 from __future__ import annotations
@@ -123,8 +124,15 @@ class LiveImageLabel(QWidget):
                 edge = palette.color(QPalette.ColorRole.Light)
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 for color, width in ((edge, 4), (accent, 2)):
-                    painter.setPen(QPen(color, width, Qt.PenStyle.SolidLine,
-                                        Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin))
+                    painter.setPen(
+                        QPen(
+                            color,
+                            width,
+                            Qt.PenStyle.SolidLine,
+                            Qt.PenCapStyle.FlatCap,
+                            Qt.PenJoinStyle.RoundJoin,
+                        )
+                    )
                     painter.drawPath(path)
                 painter.setBrush(accent)
                 for location in locations:
@@ -140,7 +148,7 @@ class QtCaptureWidget(QWidget):
 
     def __init__(
         self,
-        on_pages: Callable[[list[tuple[str, np.ndarray]]], bool | None],
+        on_pages: Callable[[list[tuple[str, np.ndarray]]], str | bool | None],
         on_status: Callable[[str], None],
         parent=None,
     ) -> None:
@@ -155,8 +163,10 @@ class QtCaptureWidget(QWidget):
         self._retake_target: str | None = None
         self._undelivered_pages: list[tuple[str, np.ndarray]] | None = None
         self._delivery_in_progress = False
+        self._delivery_job: str | None = None
         self._retake_preview_loader = PageDelegate(self)
         self._device_job = None
+        self._devices_requested = False
         self._mode_job = None
         self._reported_error = None
         self._detector = LiveContourDetector()
@@ -167,7 +177,6 @@ class QtCaptureWidget(QWidget):
         self._timer.setInterval(100)
         self._timer.timeout.connect(self._poll)
         self._timer.start()
-        self._find_cameras()
         self._update_controls()
 
     def _build_ui(self) -> None:
@@ -316,7 +325,7 @@ class QtCaptureWidget(QWidget):
         self.warning_label = QLabel()
         self.warning_label.setWordWrap(True)
         panel.addWidget(self.warning_label)
-        self.status_label = QLabel("Finding cameras…")
+        self.status_label = QLabel("Camera closed")
         self.status_label.setWordWrap(True)
         panel.addWidget(self.status_label)
 
@@ -382,7 +391,7 @@ class QtCaptureWidget(QWidget):
                 self._status(str(exc))
 
     def _reconnect(self) -> None:
-        if self._active:
+        if self._active and self._device_job is None:
             try:
                 self.service.start(self._config(), reconnect=True)
                 self._last_frame = None
@@ -392,10 +401,18 @@ class QtCaptureWidget(QWidget):
                 self._status(str(exc))
 
     def _find_cameras(self) -> None:
+        if not self._active or self._device_job is not None:
+            return
         try:
+            # An active service restores its old index inside discovery. If that
+            # camera was unplugged, the restore error masks the new device list.
+            if self.service.snapshot().active:
+                self.service.stop()
             self._device_job = self.service.discover_devices()
+            self._devices_requested = True
+            self._last_frame = None
+            self.preview.clear("Finding cameras…")
             self._status("Finding cameras…")
-            self.find_button.setEnabled(False)
             self._update_controls()
         except RuntimeError as exc:
             self._status(str(exc))
@@ -449,7 +466,7 @@ class QtCaptureWidget(QWidget):
         self.detector_status.setText("Detector searching" if enabled else "Detector off")
 
     def _capture(self, shots: int, delay: float) -> None:
-        if self._shutdown:
+        if not self._active or self._capture_id is not None:
             return
         if self._undelivered_pages is not None or self._delivery_in_progress:
             self._status("Retry adding or discard the captured pages before capturing again.")
@@ -476,10 +493,14 @@ class QtCaptureWidget(QWidget):
         on_pages callback. Changing intent invalidates queued capture events.
         """
         changed = label != self._retake_target
-        if changed and self._undelivered_pages is not None and not self._delivery_in_progress:
+        if (
+            changed
+            and self._undelivered_pages is not None
+            and (self._delivery_job is not None or not self._delivery_in_progress)
+        ):
             self._status("Discard the captured pages before changing the page to replace.")
             return
-        if changed and not self._shutdown and self._active and not self._delivery_in_progress:
+        if changed and self._active and self._capture_id is not None:
             self.service.cancel(self._capture_id)
             self._capture_id = None
             self.service.start(self._config())
@@ -489,19 +510,28 @@ class QtCaptureWidget(QWidget):
         self.retake_panel.setVisible(label is not None)
         self.retake_thumbnail.clear()
         # Use the same file/header limits and scaled QImageReader path as the rail.
-        pixmap = self._retake_preview_loader._thumbnail(thumbnail_path) if label is not None else None
+        pixmap = (
+            self._retake_preview_loader._thumbnail(thumbnail_path) if label is not None else None
+        )
         if pixmap is not None and not pixmap.isNull():
-            self.retake_thumbnail.setPixmap(pixmap.scaled(
-                self.retake_thumbnail.size(), Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            ))
+            self.retake_thumbnail.setPixmap(
+                pixmap.scaled(
+                    self.retake_thumbnail.size(),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
         self.retake_thumbnail.setVisible(pixmap is not None and not pixmap.isNull())
         self.capture_one_button.setText("Replace page" if label is not None else "Capture Page")
         self._update_controls()
 
     def _cancel_retake(self) -> None:
-        if (not self._shutdown and self._retake_target is not None
-                and self._undelivered_pages is None and not self._delivery_in_progress):
+        if (
+            not self._shutdown
+            and self._retake_target is not None
+            and self._undelivered_pages is None
+            and not self._delivery_in_progress
+        ):
             self.retakeCancelled.emit()
 
     def _deliver_pages(self, pages: list[tuple[str, np.ndarray]]) -> None:
@@ -510,13 +540,28 @@ class QtCaptureWidget(QWidget):
         try:
             accepted = self._on_pages(pages)
         except Exception as exc:
-            error = str(exc)
-            accepted = False
-        else:
-            error = "Workspace did not accept the captured pages."
-        finally:
-            self._delivery_in_progress = False
-        if accepted is False:
+            self._finish_delivery(pages, str(exc))
+            return
+        if isinstance(accepted, str):
+            self._delivery_job = accepted
+            self._undelivered_pages = pages
+            self._status("Checking captured page boundaries…")
+            self._update_controls()
+            return
+        self._finish_delivery(
+            pages, "Workspace did not accept the captured pages." if accepted is False else None
+        )
+
+    def finish_delivery(self, job_id: str, error: str | None = None) -> bool:
+        if self._shutdown or self._delivery_job != job_id or self._undelivered_pages is None:
+            return False
+        self._delivery_job = None
+        self._finish_delivery(self._undelivered_pages, error)
+        return True
+
+    def _finish_delivery(self, pages, error: str | None):
+        self._delivery_in_progress = False
+        if error is not None:
             # Completed event arrays are already detached from camera buffers.
             self._undelivered_pages = pages
             self.delivery_label.setText(
@@ -534,13 +579,19 @@ class QtCaptureWidget(QWidget):
             self._status(f"Captured {count} {'page' if count == 1 else 'pages'}.")
 
     def _retry_delivery(self) -> None:
-        if (not self._shutdown and not self._delivery_in_progress
-                and self._undelivered_pages is not None):
+        if (
+            not self._shutdown
+            and not self._delivery_in_progress
+            and self._undelivered_pages is not None
+        ):
             self._deliver_pages(self._undelivered_pages)
 
     def _discard_delivery(self) -> None:
-        if (not self._shutdown and not self._delivery_in_progress
-                and self._undelivered_pages is not None):
+        if (
+            not self._shutdown
+            and not self._delivery_in_progress
+            and self._undelivered_pages is not None
+        ):
             self._undelivered_pages = None
             self._update_controls()
             self._status("Captured pages discarded. No pages were added.")
@@ -552,8 +603,11 @@ class QtCaptureWidget(QWidget):
         self._last_frame = None
         self._timer.setInterval(33 if active else 100)
         if active:
-            self.service.start(self._config())
-            self.preview.clear("Opening camera…")
+            if not self._devices_requested:
+                self._find_cameras()
+            elif self._device_job is None:
+                self.preview.clear("Opening camera…")
+            self._poll()
         else:
             self.service.stop()
             self._capture_id = None
@@ -576,11 +630,13 @@ class QtCaptureWidget(QWidget):
             if (
                 not self._active
                 or self._shutdown
+                or event.job_id != self._capture_id
                 or event.generation != self.service.snapshot().generation
             ):
                 return
-            if event.kind == "done":
+            if event.kind != "progress":
                 self._capture_id = None
+            if event.kind == "done":
                 if self._undelivered_pages is None and not self._delivery_in_progress:
                     self._deliver_pages(event.payload)
             elif event.kind == "progress":
@@ -589,8 +645,6 @@ class QtCaptureWidget(QWidget):
                 self._status("Capture cancelled. No pages were added.")
             else:
                 self._status(f"Capture failed: {event.error}")
-            if event.kind != "progress":
-                self._capture_id = None
         elif event.operation == "devices" and event.kind == "done":
             selected = self.device_combo.currentData()
             self.device_combo.blockSignals(True)
@@ -601,8 +655,6 @@ class QtCaptureWidget(QWidget):
                 index = self.device_combo.findData(selected)
                 self.device_combo.setCurrentIndex(max(0, index))
             self.device_combo.blockSignals(False)
-            if self.device_combo.currentData() != selected:
-                self._configuration_changed()
             self._status(
                 "Cameras found."
                 if event.payload
@@ -647,21 +699,25 @@ class QtCaptureWidget(QWidget):
 
     def _update_controls(self) -> None:
         snapshot = self.service.snapshot()
-        busy = snapshot.busy or snapshot.state in {"opening", "probing", "closing"}
+        capturing = self._capture_id is not None or snapshot.busy
+        busy = capturing or snapshot.state in {"opening", "probing", "closing"}
         pending = self._undelivered_pages is not None
         delivery_busy = pending or self._delivery_in_progress
         retaking = self._retake_target is not None
-        ready = (self._active and not self._shutdown and not busy and not delivery_busy
-                 and snapshot.state == "streaming")
+        ready = self._active and not busy and not delivery_busy and snapshot.state == "streaming"
         self.capture_one_button.setEnabled(ready)
         self.capture_burst_button.setEnabled(ready and not retaking)
         self.retake_cancel_button.setEnabled(not self._shutdown and not delivery_busy)
         self.retake_cancel_button.setToolTip(
             "Discard captured pages before cancelling retake." if pending else ""
         )
-        self.delivery_panel.setVisible(pending)
-        self.retry_button.setEnabled(pending and not self._delivery_in_progress and not self._shutdown)
-        self.discard_button.setEnabled(pending and not self._delivery_in_progress and not self._shutdown)
+        self.delivery_panel.setVisible(pending and not self._delivery_in_progress)
+        self.retry_button.setEnabled(
+            pending and not self._delivery_in_progress and not self._shutdown
+        )
+        self.discard_button.setEnabled(
+            pending and not self._delivery_in_progress and not self._shutdown
+        )
         self.cancel_button.setEnabled(snapshot.busy)
         for widget in (
             self.device_combo,
@@ -669,19 +725,28 @@ class QtCaptureWidget(QWidget):
             self.custom_apply_button,
             self.custom_resolution,
         ):
-            widget.setEnabled(not snapshot.busy)
+            widget.setEnabled(not capturing)
         for widget in (self.shots_spin, self.delay_spin):
             widget.setEnabled(not snapshot.busy and not retaking and not delivery_busy)
-        self.find_button.setEnabled(not busy and self._device_job is None)
-        self.detect_modes_button.setEnabled(not busy)
-        self.reconnect_button.setEnabled(self._active and not snapshot.busy)
+        maintenance_ready = self._active and not busy and self._device_job is None
+        self.find_button.setEnabled(maintenance_ready)
+        self.detect_modes_button.setEnabled(maintenance_ready)
+        self.reconnect_button.setEnabled(maintenance_ready)
 
     def _poll(self) -> None:
         if self._shutdown:
             return
-        for event in self.service.poll():
-            self._handle_event(event)
+        # Discovery queues its result before the worker becomes idle. Observing
+        # idle and then an empty queue means the selected index is up to date.
         snapshot = self.service.snapshot()
+        events = self.service.poll()
+        if events:
+            for event in events:
+                self._handle_event(event)
+            snapshot = self.service.snapshot()
+        elif self._active and not snapshot.active and snapshot.state == "closed":
+            self.service.start(self._config())
+            snapshot = self.service.snapshot()
         details = []
         if snapshot.effective_resolution:
             details.append(f"{snapshot.effective_resolution[0]}x{snapshot.effective_resolution[1]}")

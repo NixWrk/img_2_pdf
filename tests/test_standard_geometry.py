@@ -152,7 +152,5 @@ def test_document_geometry_metrics_have_clear_invariants() -> None:
     # The five published weights sum to 1.0001, as does the upstream MATLAB code.
     assert docunet_ms_ssim(image, image, target_area=12_288) == pytest.approx(1.0001)
     uniform_flow = np.full((96, 128, 2), (4.0, -3.0), dtype=np.float32)
-    assert axis_aligned_distortion_from_flow(image, uniform_flow) == pytest.approx(
-        0.0, abs=1e-8
-    )
+    assert axis_aligned_distortion_from_flow(image, uniform_flow) == pytest.approx(0.0, abs=1e-8)
     assert levenshtein_distance("document", "documant") == 1

@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import numpy as np
@@ -168,6 +169,30 @@ def test_stage_cache_lru_touch_failure_keeps_valid_hit(tmp_path, monkeypatch) ->
     assert cache.stats.misses == 0
     assert (cache.root_dir / f"{key}.png").exists()
     assert (cache.root_dir / f"{key}.json").exists()
+
+
+def test_cache_publishes_all_three_files_after_a_brief_sharing_conflict(tmp_path, monkeypatch):
+    cache = ProcessingStageCache(tmp_path / "cache")
+    key = cache.stage_key("a" * 64, "dewarp", {})
+    image = np.full((40, 50), 200, np.uint8)
+    map_y, map_x = np.indices(image.shape, dtype=np.float32)
+    publish = os.replace
+    delayed = set()
+
+    def locked_once(source, target):
+        if target not in delayed:
+            delayed.add(target)
+            error = PermissionError("temporary sharing violation")
+            error.winerror = 32
+            raise error
+        publish(source, target)
+
+    monkeypatch.setattr(os, "replace", locked_once)
+    assert cache.put(key, image, {"valid": True})
+    assert cache.put_backward_map(key, map_x, map_y)
+    assert len(delayed) == 3 and cache.stats.writes == 1
+    np.testing.assert_array_equal(cache.get(key)[0], image)
+    np.testing.assert_array_equal(cache.get_backward_map(key), (map_x, map_y))
 
 
 def test_rejected_cache_entry_stays_a_miss_when_cleanup_is_locked(tmp_path, monkeypatch) -> None:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import math
 from pathlib import Path
 import time
@@ -32,7 +32,7 @@ from .dewarp import (
 from .geometry import (
     BackwardMap,
     compose_backward_maps,
-    identity_backward_map,
+    fill_padding,
     perspective_backward_map,
     render_backward_map,
     right_angle_backward_map,
@@ -42,6 +42,7 @@ from .geometry import (
 from .lighting import (
     SHADOW_METHOD_CHOICES,
     SHADOW_METHOD_NONE,
+    DocShadowGain,
     ShadowDiagnostics,
     remove_document_shadows,
     normalize_shadow_options,
@@ -58,6 +59,8 @@ from .orientation import (
     ORIENTATION_METHOD_NONE,
     OrientationDiagnostics,
     orient_document,
+    rotate_right_angle,
+    validate_manual_rotation,
 )
 from .postprocess import POSTPROCESSING_OPTIONS, grayscale
 from .preprocess import (
@@ -71,7 +74,7 @@ from .preprocess import (
 from uniscan.storage.stage_cache import ProcessingStageCache
 
 CancelCb = Callable[[], bool]
-PROCESSING_ALGORITHM_VERSION = 5
+PROCESSING_ALGORITHM_VERSION = 6
 _BASE_DEWARP_DOCUMENT = dewarp_document
 
 
@@ -80,7 +83,10 @@ class PageProcessingRequest:
     """All settings required to reproduce a processed page."""
 
     orientation_method: str = ORIENTATION_METHOD_NONE
+    manual_rotation_degrees: int = field(default=0, kw_only=True)
     perspective_points: tuple[tuple[float, float], ...] | None = None
+    # Unlike a missing detection, an explicit choice of the full frame resolves review.
+    full_source_confirmed: bool = field(default=False, kw_only=True)
     deskew_method: str = DESKEW_METHOD_NONE
     deskew_angle_degrees: float | None = None
     dewarp_method: str = DEWARP_METHOD_NONE
@@ -105,6 +111,9 @@ class PageProcessingRequest:
     upstream_backward_map: BackwardMap | None = field(default=None, repr=False)
     upstream_pixels_resampled: bool = False
     cancel_cb: CancelCb | None = field(default=None, repr=False)
+    docshadow_gain: DocShadowGain | None = field(
+        default=None, repr=False, compare=False, kw_only=True
+    )
     shadow_strength: float = field(default=1.0, kw_only=True)
     shadow_protected_region: tuple[float, float, float, float] | None = field(
         default=None, kw_only=True
@@ -404,6 +413,7 @@ def process_document_page(
     """Run orientation, dewarp, deskew, cleanup, and layout in the canonical order."""
     if image.size == 0:
         raise ValueError("Cannot process an empty page image.")
+    turn = validate_manual_rotation(request.manual_rotation_degrees)
     shadow_strength, shadow_protected_region = normalize_shadow_options(
         request.shadow_strength, request.shadow_protected_region
     )
@@ -432,9 +442,7 @@ def process_document_page(
         cache_hits=cache_hits,
     )
     _cancelled(request)
-    authoritative_source = (
-        request.geometry_source if request.geometry_source is not None else image
-    )
+    authoritative_source = request.geometry_source if request.geometry_source is not None else image
     if authoritative_source.size == 0:
         raise ValueError("Geometry source cannot be empty.")
     upstream_active = request.upstream_backward_map is not None
@@ -443,13 +451,19 @@ def process_document_page(
             raise ValueError("Upstream geometry map must match the controller input image.")
         geometry_map = request.upstream_backward_map
     else:
-        geometry_map = identity_backward_map((image.shape[1], image.shape[0]))
+        # None denotes an unchanged coordinate system. Allocating a dense
+        # identity grid for every disabled stage costs 8 bytes per pixel.
+        geometry_map = None
     if orientation.angle_degrees:
         orientation_map = right_angle_backward_map(
             (image.shape[1], image.shape[0]),
             orientation.angle_degrees,
         )
-        geometry_map = compose_backward_maps(geometry_map, orientation_map)
+        geometry_map = (
+            orientation_map
+            if geometry_map is None
+            else compose_backward_maps(geometry_map, orientation_map)
+        )
     geometry_preview = oriented
     perspective_active = request.perspective_points is not None
     if perspective_active:
@@ -461,7 +475,7 @@ def process_document_page(
         perspective_map = perspective_backward_map(oriented, points)
         geometry_map = (
             perspective_map
-            if not upstream_active and not orientation.angle_degrees
+            if geometry_map is None
             else compose_backward_maps(geometry_map, perspective_map)
         )
         geometry_preview = render_backward_map(
@@ -481,9 +495,7 @@ def process_document_page(
 
     if request.dewarp_already_applied:
         dewarped = geometry_preview
-        dewarp_map = identity_backward_map(
-            (geometry_preview.shape[1], geometry_preview.shape[0])
-        )
+        dewarp_map = None
         dewarp = DewarpDiagnostics(
             method=request.dewarp_method,
             applied=True,
@@ -523,6 +535,7 @@ def process_document_page(
             if dewarp_document is _BASE_DEWARP_DOCUMENT:
                 output, diagnostics, backward_map = dewarp_document_with_map(
                     geometry_preview,
+                    include_identity=False,
                     **options,
                 )
                 captured_dewarp_map["value"] = backward_map
@@ -555,6 +568,7 @@ def process_document_page(
         dewarp_map = captured_dewarp_map.get("value")
         if (
             dewarp_map is None
+            and dewarp.applied
             and cache is not None
             and request.dewarp_method != DEWARP_METHOD_NONE
             and cache_safe_after_dewarp
@@ -562,7 +576,7 @@ def process_document_page(
             cached_map = cache.get_backward_map(upstream_key)
             if cached_map is not None:
                 dewarp_map = BackwardMap(*cached_map)
-        if dewarp_map is None:
+        if dewarp_map is None and dewarp.applied:
             dewarp_map = dewarp_backward_map(
                 geometry_preview,
                 method=request.dewarp_method,
@@ -572,6 +586,7 @@ def process_document_page(
         if (
             dewarp_map is not None
             and cache is not None
+            and "dewarp" not in cache_hits
             and request.dewarp_method != DEWARP_METHOD_NONE
             and cache_safe_after_dewarp
         ):
@@ -609,11 +624,6 @@ def process_document_page(
         cache_hits=cache_hits,
     )
     deskew_angle = float(deskew_payload["angle_degrees"])
-    deskew_map = rotation_backward_map(
-        (dewarped.shape[1], dewarped.shape[0]),
-        deskew_angle,
-    )
-
     active_geometry_count = (
         int(upstream_active)
         + int(perspective_active)
@@ -632,13 +642,19 @@ def process_document_page(
             geometry_output = dewarped
         else:
             geometry_output = deskewed
-        geometry_resample_count = (
-            int(request.upstream_pixels_resampled) if upstream_active else 1
-        )
-    elif dewarp_map is not None:
+        geometry_resample_count = int(request.upstream_pixels_resampled) if upstream_active else 1
+    elif dewarp_map is not None or not dewarp.applied or request.dewarp_already_applied:
         composed = geometry_map
-        composed = compose_backward_maps(composed, dewarp_map)
-        composed = compose_backward_maps(composed, deskew_map)
+        if dewarp_map is not None:
+            composed = (
+                dewarp_map if composed is None else compose_backward_maps(composed, dewarp_map)
+            )
+        if abs(deskew_angle) >= 0.05:
+            deskew_map = rotation_backward_map((dewarped.shape[1], dewarped.shape[0]), deskew_angle)
+            composed = (
+                deskew_map if composed is None else compose_backward_maps(composed, deskew_map)
+            )
+        assert composed is not None
         if dewarp.selected_method == DEWARP_METHOD_DOCSCANNER:
             from .docscanner import sample_backward_map
 
@@ -647,6 +663,7 @@ def process_document_page(
                 composed.map_x,
                 composed.map_y,
             )
+            fill_padding(geometry_output, composed)
         else:
             geometry_output = render_backward_map(authoritative_source, composed)
         geometry_resample_count = 1
@@ -666,6 +683,11 @@ def process_document_page(
             # Automatic lighting remains a validated classical fallback when
             # the optional model asset has not been installed yet.
             shadow_model_identity = "docshadow:unavailable"
+    shadow_options = {}
+    if shadow_strength != 1.0 or shadow_protected_region is not None:
+        shadow_options.update(strength=shadow_strength, protected_region=shadow_protected_region)
+    if request.docshadow_gain is not None and request.shadow_method in ("auto", "docshadow"):
+        shadow_options["docshadow_gain"] = request.docshadow_gain
     lit, shadow, upstream_key = _run_stage(
         stage="lighting",
         image=geometry_output,
@@ -677,9 +699,7 @@ def process_document_page(
             "protected_region": shadow_protected_region,
         },
         operation=lambda: remove_document_shadows(
-            geometry_output, method=request.shadow_method,
-            **({"strength": shadow_strength, "protected_region": shadow_protected_region}
-               if shadow_strength != 1.0 or shadow_protected_region is not None else {}),
+            geometry_output, method=request.shadow_method, **shadow_options
         ),
         encode_diagnostics=asdict,
         decode_diagnostics=_shadow_from_dict,
@@ -722,6 +742,7 @@ def process_document_page(
         upstream_key=upstream_key,
         options={
             "postprocess": request.postprocess_name,
+            **({"book_edge_version": 2} if request.postprocess_name == "Book" else {}),
             "preprocess": (
                 asdict(request.preprocess_settings)
                 if request.preprocess_settings is not None
@@ -738,6 +759,16 @@ def process_document_page(
         cache_hits=cache_hits,
     )
     _cancelled(request)
+    # Corners, wave curves and protected regions retain the coordinate frame in
+    # which they were edited. Turn the corrected content exactly once for layout.
+    if turn:
+        cleaned = rotate_right_angle(cleaned, turn)
+        angle = (orientation.angle_degrees + turn) % 360
+        orientation = replace(
+            orientation, angle_degrees=angle, applied=bool(angle), reason="manual_rotation"
+        )
+        if cache is not None:
+            upstream_key = cache.stage_key(upstream_key, "manual_rotation", {"degrees": turn})
     laid_out, layout, _upstream_key = _run_stage(
         stage="layout",
         image=cleaned,
@@ -748,6 +779,7 @@ def process_document_page(
             "margin_mm": request.page_margin_mm,
             "align_x": request.horizontal_alignment,
             "align_y": request.vertical_alignment,
+            "preserve_marks": request.postprocess_name == "Book",
         },
         operation=lambda: layout_document_page(
             cleaned,
@@ -756,6 +788,7 @@ def process_document_page(
             margin_mm=request.page_margin_mm,
             horizontal_alignment=request.horizontal_alignment,
             vertical_alignment=request.vertical_alignment,
+            preserve_marks=request.postprocess_name == "Book",
         ),
         encode_diagnostics=asdict,
         decode_diagnostics=_layout_from_dict,

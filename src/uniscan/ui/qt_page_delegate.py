@@ -13,11 +13,21 @@ import re
 
 from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import (
-    QColor, QFont, QFontMetrics, QImageReader, QPainter, QPainterPath,
-    QPalette, QPen, QPixmap, QPixmapCache,
+    QColor,
+    QFont,
+    QFontMetrics,
+    QImageReader,
+    QPainter,
+    QPainterPath,
+    QPalette,
+    QPen,
+    QPixmap,
+    QPixmapCache,
 )
 from PySide6.QtWidgets import (
-    QApplication, QStyle, QStyledItemDelegate, QStyleOptionFocusRect, QStyleOptionViewItem,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
 )
 
 from uniscan.ui.qt_tokens import archive_tokens
@@ -31,13 +41,15 @@ __all__ = ["PageDelegate", "PageItemDelegate", "THUMBNAIL_ROLE", "STATE_ROLE"]
 
 def _blend(foreground: QColor, background: QColor, amount: float) -> QColor:
     return QColor.fromRgbF(
-        *(foreground.getRgbF()[i] * amount + background.getRgbF()[i] * (1 - amount)
-          for i in range(3))
+        *(
+            foreground.getRgbF()[i] * amount + background.getRgbF()[i] * (1 - amount)
+            for i in range(3)
+        )
     )
 
 
 class PageDelegate(QStyledItemDelegate):
-    """112 px rows with an aspect-preserving 70 × 90 or compact 58 × 80 preview.
+    """112 px rows with an aspect-preserving preview and stable text column.
 
     Cache entries are bounded per delegate without changing Qt's global cache
     budget. Files over 4 MiB or images over 2048 px / 2 megapixels are rejected
@@ -85,8 +97,11 @@ class PageDelegate(QStyledItemDelegate):
 
         reader = QImageReader(str(path))
         size = reader.size()  # Header only: don't decode a full-resolution page.
-        if (not size.isValid() or max(size.width(), size.height()) > self.MAX_IMAGE_SIDE
-                or size.width() * size.height() > self.MAX_IMAGE_PIXELS):
+        if (
+            not size.isValid()
+            or max(size.width(), size.height()) > self.MAX_IMAGE_SIDE
+            or size.width() * size.height() > self.MAX_IMAGE_PIXELS
+        ):
             return QPixmap()
         reader.setAutoTransform(True)
         reader.setScaledSize(size.scaled(180, 180, Qt.AspectRatioMode.KeepAspectRatio))
@@ -123,9 +138,13 @@ class PageDelegate(QStyledItemDelegate):
         if opt.rect.isEmpty():
             return
         enabled = bool(opt.state & QStyle.StateFlag.State_Enabled)
-        group = (QPalette.ColorGroup.Disabled if not enabled else
-                 QPalette.ColorGroup.Active if opt.state & QStyle.StateFlag.State_Active
-                 else QPalette.ColorGroup.Inactive)
+        group = (
+            QPalette.ColorGroup.Disabled
+            if not enabled
+            else QPalette.ColorGroup.Active
+            if opt.state & QStyle.StateFlag.State_Active
+            else QPalette.ColorGroup.Inactive
+        )
         base = opt.palette.color(group, QPalette.ColorRole.Base)
         text = opt.palette.color(group, QPalette.ColorRole.Text)
         accent = opt.palette.color(group, QPalette.ColorRole.Highlight)
@@ -136,7 +155,7 @@ class PageDelegate(QStyledItemDelegate):
         surface = base
         if selected:
             surface = QColor(tokens["selection"]) if enabled else _blend(accent, base, 0.11)
-        card = QRectF(opt.rect).adjusted(4, 3, -4, -3)
+        card = QRectF(opt.rect).adjusted(1.5, 2.5, -4.5, -2.5)
 
         painter.save()
         try:
@@ -145,22 +164,25 @@ class PageDelegate(QStyledItemDelegate):
             painter.fillRect(opt.rect, base)
             painter.setBrush(surface)
             if selected:
-                painter.setPen(QPen(_blend(accent, base, 0.48), 1))
+                painter.setPen(QPen(accent, 1))
             else:
                 painter.setPen(Qt.PenStyle.NoPen)
                 if enabled and opt.state & QStyle.StateFlag.State_MouseOver:
                     painter.setBrush(QColor(tokens["hover"]))
-            painter.drawRoundedRect(card, 6, 6)
+            painter.drawRoundedRect(card, 8, 8)
 
-            thumb_width, thumb_height = (58, 80) if opt.rect.width() < 260 else (70, 90)
-            thumb = QRectF(opt.rect.x() + 14,
-                           opt.rect.y() + (opt.rect.height() - thumb_height) / 2,
-                           thumb_width, thumb_height)
-            painter.setBrush(opt.palette.color(group, QPalette.ColorRole.AlternateBase))
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawRoundedRect(thumb, 3, 3)
+            thumb_width, thumb_height = (60, 86) if opt.rect.width() < 205 else (74, 90)
+            thumb = QRectF(
+                opt.rect.x() + 9,
+                opt.rect.y() + (opt.rect.height() - thumb_height) / 2,
+                thumb_width,
+                thumb_height,
+            )
             pixmap = self._thumbnail(index.data(THUMBNAIL_ROLE))
             if pixmap.isNull():
+                painter.setBrush(opt.palette.color(group, QPalette.ColorRole.AlternateBase))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.drawRoundedRect(thumb, 3, 3)
                 self._placeholder(painter, thumb, muted)
             else:
                 fitted = QSize(pixmap.width(), pixmap.height()).scaled(
@@ -168,6 +190,7 @@ class PageDelegate(QStyledItemDelegate):
                 )
                 target = QRectF(0, 0, fitted.width(), fitted.height())
                 target.moveCenter(thumb.center())
+                target = QRectF(target.toRect())
                 painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
                 painter.drawPixmap(target, pixmap, QRectF(pixmap.rect()))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -176,7 +199,8 @@ class PageDelegate(QStyledItemDelegate):
                 painter.setPen(QPen(outline, 1))
                 painter.drawRect(target.adjusted(0.5, 0.5, -0.5, -0.5))
 
-            available = opt.rect.right() - (thumb.right() + 14) - 14
+            left = thumb.right() + 10
+            available = card.right() - left - 8
             if available > 0:
                 title, _, status = str(index.data(Qt.ItemDataRole.DisplayRole) or "").partition(
                     "\n"
@@ -188,23 +212,31 @@ class PageDelegate(QStyledItemDelegate):
                     small.setPointSizeF(max(10.5, small.pointSizeF() - 1))
                 elif small.pixelSize() > 0:
                     small.setPixelSize(max(14, small.pixelSize() - 1))
-                left = thumb.right() + 14
 
-                def draw_line(label, top, line_font, color):
+                def draw_line(label, top, line_font, color, elide=Qt.TextElideMode.ElideRight):
                     metrics = QFontMetrics(line_font)
                     height = max(20, metrics.height())
                     rect = QRectF(left, opt.rect.y() + top, available, height)
                     painter.setFont(line_font)
                     painter.setPen(color)
-                    label = metrics.elidedText(label, Qt.TextElideMode.ElideRight, int(available))
-                    painter.drawText(rect, Qt.AlignmentFlag.AlignLeft |
-                                     Qt.AlignmentFlag.AlignVCenter, label)
+                    label = metrics.elidedText(label, elide, int(available))
+                    painter.drawText(
+                        rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, label
+                    )
 
+                line_height = max(20, QFontMetrics(font).height())
+                gap = 4
+                count = 1 + bool(number) + bool(status)
+                top = (opt.rect.height() - count * (line_height + gap) + gap) / 2
                 if number:
-                    draw_line(number.group(1), 21, small, muted)
+                    folio = QFont(font)
+                    folio.setWeight(QFont.Weight.DemiBold)
+                    draw_line(number.group(1), top, folio, accent if selected else muted)
                     title = number.group(2)
-                font.setWeight(QFont.Weight.DemiBold)
-                draw_line(title, 45 if number else 33, font, text)
+                    top += line_height + gap
+                if selected:
+                    font.setWeight(QFont.Weight.DemiBold)
+                draw_line(title, top, font, text, Qt.TextElideMode.ElideMiddle)
                 state = index.data(STATE_ROLE)
                 status_color = muted
                 if enabled:
@@ -212,25 +244,19 @@ class PageDelegate(QStyledItemDelegate):
                         status_color = _blend(accent, text, 0.8)
                     elif state in ("review", "error"):
                         status_color = QColor(tokens["warning" if state == "review" else "error"])
-                draw_line(status.strip().replace("\n", " · "), 73, small, status_color)
+                if status:
+                    draw_line(
+                        status.strip().replace("\n", " · "),
+                        top + line_height + gap,
+                        small,
+                        status_color,
+                    )
 
             if opt.state & QStyle.StateFlag.State_HasFocus:
-                focus = QStyleOptionFocusRect()
-                focus.rect = card.adjusted(2, 2, -2, -2).toRect()
-                focus.state = opt.state | QStyle.StateFlag.State_KeyboardFocusChange
-                focus.palette = opt.palette
-                focus.backgroundColor = surface
-                style = opt.widget.style() if opt.widget else QApplication.style()
-                # Fusion fills the focus rect; confine it to the perimeter so
-                # keyboard focus cannot wash over the supplied document pixels.
-                perimeter = QPainterPath()
-                perimeter.addRect(QRectF(focus.rect))
-                perimeter.addRect(QRectF(focus.rect).adjusted(2, 2, -2, -2))
-                painter.save()
-                painter.setClipPath(perimeter, Qt.ClipOperation.IntersectClip)
-                style.drawPrimitive(QStyle.PrimitiveElement.PE_FrameFocusRect,
-                                    focus, painter, opt.widget)
-                painter.restore()
+                # The native Fusion focus fill would wash over the scan.
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(accent, 1, Qt.PenStyle.DotLine))
+                painter.drawRoundedRect(card.adjusted(3, 3, -3, -3), 5, 5)
         finally:
             painter.restore()
 

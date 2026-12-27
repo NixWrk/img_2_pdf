@@ -105,7 +105,14 @@ from uniscan.application.stage_workflow import stage_preview_requests
 from uniscan.ui.workspace_presentation import PAGE_FILTERS, WorkspacePresentationMixin
 from uniscan.application.document_workspace import DocumentWorkspace
 from uniscan.ui.design_system import (
-    ACCENT, BORDER, CANVAS, MUTED, PANEL, TEXT, theme_color, ui_font,
+    ACCENT,
+    BORDER,
+    CANVAS,
+    MUTED,
+    PANEL,
+    TEXT,
+    theme_color,
+    ui_font,
 )
 from uniscan.ui.capture_workspace import CaptureWorkspaceMixin
 
@@ -179,6 +186,7 @@ SHADOW_UI_METHODS = {
 PAGE_LAYOUT_UI_METHODS = {
     "Keep source page": "none",
     "A4": "a4",
+    "A5": "a5",
     "Letter": "letter",
 }
 
@@ -571,10 +579,13 @@ class UnifiedScanApp(
         except SessionInUseError:
             self.destroy()
             raise
+        self._catalog_document = (self._autosave_lock.path.parent / "documents.json").is_file()
         self._restore_error: str | None = None
         try:
             self.session, self._session_restored = load_or_create_session(self.autosave_path)
         except ValueError as exc:
+            if self._catalog_document:
+                raise
             self._restore_error = str(exc)
             self.session = create_persistent_session(self.autosave_path.parent)
             self._session_restored = False
@@ -788,9 +799,14 @@ class UnifiedScanApp(
             font=ctk.CTkFont(size=11),
         ).pack(fill=ctk.X, padx=10, pady=(0, 5))
         self.page_filter_menu = ctk.CTkOptionMenu(
-            left, values=list(PAGE_FILTERS), variable=self.page_filter_var,
-            command=self._set_page_filter, height=36, fg_color=CANVAS,
-            text_color=TEXT, button_color=CANVAS,
+            left,
+            values=list(PAGE_FILTERS),
+            variable=self.page_filter_var,
+            command=self._set_page_filter,
+            height=36,
+            fg_color=CANVAS,
+            text_color=TEXT,
+            button_color=CANVAS,
         )
         self.page_filter_menu.pack(fill="x", padx=10, pady=(2, 10))
         self.page_listbox = tk.Listbox(
@@ -1076,7 +1092,7 @@ class UnifiedScanApp(
         # even if an uncooperative third-party call has not returned yet.
         self._close_wait_job = None
         try:
-            if self.session.has_recoverable_state:
+            if self.session.has_recoverable_state or self._catalog_document:
                 self.session.save_manifest(self.autosave_path)
                 self.session.close(preserve=True)
             else:
@@ -1104,7 +1120,7 @@ class UnifiedScanApp(
                 for entry in self.session.entries
             )
             if signature != self._last_autosave_signature:
-                if self.session.has_recoverable_state:
+                if self.session.has_recoverable_state or self._catalog_document:
                     self.session.save_manifest(self.autosave_path)
                 else:
                     self.autosave_path.unlink(missing_ok=True)
@@ -1934,12 +1950,16 @@ class UnifiedScanApp(
         entry = self.session.entries[selected[0]]
         committed = entry.committed_processing
         draft = self.__dict__.get("_stage_drafts", {}).get(entry.entry_id)
-        if (committed is None and draft is None
-                and not self.__dict__.get("_stage_ready", False)):
+        if committed is None and draft is None and not self.__dict__.get("_stage_ready", False):
             self.stage_settings_var.set("Stage settings: document defaults")
             return
-        request = (draft if draft is not None else committed.recipe.to_request()
-                   if committed is not None else PageProcessingRequest())
+        request = (
+            draft
+            if draft is not None
+            else committed.recipe.to_request()
+            if committed is not None
+            else PageProcessingRequest()
+        )
         self._loading_page_recipe = True
         try:
             self.orientation_method_var.set(
@@ -1969,7 +1989,8 @@ class UnifiedScanApp(
                 self.shadow_strength_var.set(request.shadow_strength)
                 self._custom_lighting_region = request.shadow_protected_region
                 self.shadow_protected_region_var.set(
-                    "Custom area" if request.shadow_protected_region is not None else "")
+                    "Custom area" if request.shadow_protected_region is not None else ""
+                )
             self.postprocess_var.set(request.postprocess_name)
             settings = request.preprocess_settings
             if settings is not None:
@@ -2086,8 +2107,11 @@ class UnifiedScanApp(
         self._last_processing_cache_hits = ()
         drafts = self.__dict__.get("_stage_drafts", {})
         if use_stage_draft and entry is not None and entry.entry_id in drafts:
-            return replace(drafts[entry.entry_id], stage_cache=self.processing_cache,
-                           page_dpi=100 if preview else drafts[entry.entry_id].page_dpi)
+            return replace(
+                drafts[entry.entry_id],
+                stage_cache=self.processing_cache,
+                page_dpi=100 if preview else drafts[entry.entry_id].page_dpi,
+            )
         dewarp_method = DEWARP_UI_METHODS.get(
             self.dewarp_method_var.get(),
             DEWARP_METHOD_NONE,
@@ -2110,10 +2134,12 @@ class UnifiedScanApp(
             dewarp_model=self._entry_dewarp_model(entry),
             dewarp_already_applied=self._entry_was_dewarped(entry, dewarp_method),
             shadow_method=SHADOW_UI_METHODS.get(self.shadow_method_var.get(), SHADOW_METHOD_NONE),
-            shadow_strength=(self.shadow_strength_var.get()
-                             if "shadow_strength_var" in self.__dict__ else 1.0),
-            shadow_protected_region=(self._lighting_region()
-                                     if "shadow_protected_region_var" in self.__dict__ else None),
+            shadow_strength=(
+                self.shadow_strength_var.get() if "shadow_strength_var" in self.__dict__ else 1.0
+            ),
+            shadow_protected_region=(
+                self._lighting_region() if "shadow_protected_region_var" in self.__dict__ else None
+            ),
             postprocess_name=self.postprocess_var.get(),
             preprocess_settings=self._current_preprocess_settings(),
             page_layout=PAGE_LAYOUT_UI_METHODS.get(self.page_layout_var.get(), "none"),
@@ -2276,8 +2302,9 @@ class UnifiedScanApp(
                 review_reasons=result.review_reasons,
             )
 
-        self._automate_new_entries([entry for entry in self.session.entries
-                                    if entry.entry_id not in previous_ids])
+        self._automate_new_entries(
+            [entry for entry in self.session.entries if entry.entry_id not in previous_ids]
+        )
 
     def _ingest_staged_import_pages(self, pages: list[_StagedImportPage]) -> None:
         """Publish a fully staged import to the session or roll it back logically."""
@@ -2303,8 +2330,9 @@ class UnifiedScanApp(
                 self.session.remove_entry(entry_id)
             raise
 
-        self._automate_new_entries([entry for entry in self.session.entries
-                                    if entry.entry_id in added_entry_ids])
+        self._automate_new_entries(
+            [entry for entry in self.session.entries if entry.entry_id in added_entry_ids]
+        )
 
     def _detect_single_page(self, frame: np.ndarray, *, name: str) -> PageResult:
         """Run detection on a single frame (no spread split) and return one PageResult."""
@@ -3074,10 +3102,14 @@ class UnifiedScanApp(
         filter_var = self.__dict__.get("page_filter_var")
         page_filter = filter_var.get() if filter_var is not None else "All pages"
         workspace = self.__dict__.get("document_workspace") or DocumentWorkspace(self.session)
-        workspace.set_filter({"All pages": "all", "Needs review": "attention",
-                              "Custom settings": "custom"}[page_filter])
-        visible_ids = {row.entry_id for row in workspace.rows(
-            error_ids=self.__dict__.get("_stage_errors", {}))}
+        workspace.set_filter(
+            {"All pages": "all", "Needs review": "attention", "Custom settings": "custom"}[
+                page_filter
+            ]
+        )
+        visible_ids = {
+            row.entry_id for row in workspace.rows(error_ids=self.__dict__.get("_stage_errors", {}))
+        }
         for idx, entry in enumerate(self.session.entries, start=1):
             if entry.entry_id not in visible_ids:
                 continue
@@ -3117,8 +3149,9 @@ class UnifiedScanApp(
             entry.selected = idx in selected
 
     def on_page_select(self, _event=None) -> None:
-        selected_ids = tuple(self.session.entries[i].entry_id
-                             for i in self._selected_entry_indices())
+        selected_ids = tuple(
+            self.session.entries[i].entry_id for i in self._selected_entry_indices()
+        )
         close = self.inline_editor_close_callback
         if close is not None and not getattr(self, "_stage_navigation", False):
             self._stage_navigation = True
@@ -3395,29 +3428,36 @@ class UnifiedScanApp(
                 if active_stage not in {"result", "spread"}:
                     # Stage views begin with the source, not an already warped
                     # preview; the recipe applies perspective exactly once.
-                    source = (entry.preview_original_image if fast_preview
-                              else entry.original_image).copy()
+                    source = (
+                        entry.preview_original_image if fast_preview else entry.original_image
+                    ).copy()
                     request = self._page_stage_request(entry)
                     if fast_preview:
                         points = request.perspective_points
                         if points is not None:
-                            scaled = scale_contour(np.asarray(points, dtype=np.float32),
+                            scaled = scale_contour(
+                                np.asarray(points, dtype=np.float32),
                                 src_shape=entry.original_image.shape[:2],
-                                dst_shape=source.shape[:2])
+                                dst_shape=source.shape[:2],
+                            )
                             points = tuple((float(x), float(y)) for x, y in scaled)
                         request = replace(request, page_dpi=100, perspective_points=points)
                     stage_input_request, request = stage_preview_requests(request, active_stage)
                     self.page_preview_before_title.configure(text="Stage input")
                     self.page_preview_after_title.configure(text="Stage output")
                 elif active_stage == "result" and entry.committed_processing is not None:
-                    source = (entry.preview_original_image if fast_preview
-                              else entry.original_image).copy()
+                    source = (
+                        entry.preview_original_image if fast_preview else entry.original_image
+                    ).copy()
                     request = self._page_stage_request(entry)
                     if fast_preview:
                         points = request.perspective_points
                         if points is not None:
-                            scaled = scale_contour(np.asarray(points, dtype=np.float32),
-                                src_shape=entry.original_image.shape[:2], dst_shape=source.shape[:2])
+                            scaled = scale_contour(
+                                np.asarray(points, dtype=np.float32),
+                                src_shape=entry.original_image.shape[:2],
+                                dst_shape=source.shape[:2],
+                            )
                             points = tuple((float(x), float(y)) for x, y in scaled)
                         request = replace(request, page_dpi=100, perspective_points=points)
                     self.page_preview_before_title.configure(text="Original")
@@ -3539,8 +3579,9 @@ class UnifiedScanApp(
                     result_image = result.image
                     diagnostics = result.diagnostics
                     if stage_input_request is not None:
-                        before_result = process_document_page(source, replace(
-                            stage_input_request, cancel_cb=cancel_event.is_set))
+                        before_result = process_document_page(
+                            source, replace(stage_input_request, cancel_cb=cancel_event.is_set)
+                        )
                         diagnostics = (diagnostics, before_result.image)
                 else:
                     left_source, right_source = _split_at_ratio(source, split_ratio)
@@ -3598,7 +3639,9 @@ class UnifiedScanApp(
             diagnostics, stage_input_image = diagnostics
             if self.preview_mode_var.get() in {"Original", "Compare"}:
                 self.page_preview_before_image = stage_input_image
-                photo = self._to_ctk_photo_for_label(stage_input_image, self.page_preview_before_label)
+                photo = self._to_ctk_photo_for_label(
+                    stage_input_image, self.page_preview_before_label
+                )
                 self.page_preview_before_label.configure(image=photo, text="")
                 self.page_preview_before_photo = photo
         if diagnostics is not None:
@@ -4509,8 +4552,9 @@ class UnifiedScanApp(
                 )
             self._hide_inline_geometry_editor()
 
-        ctk.CTkButton(controls, text="Cancel", width=80,
-                      command=lambda: _close_editor(False)).pack(side=ctk.RIGHT, padx=6)
+        ctk.CTkButton(controls, text="Cancel", width=80, command=lambda: _close_editor(False)).pack(
+            side=ctk.RIGHT, padx=6
+        )
         self.corner_close_button = ctk.CTkButton(
             controls,
             text="Done",
@@ -4652,8 +4696,11 @@ class UnifiedScanApp(
         )
 
     def _selected_entry_indices(self) -> list[int]:
-        return [index for row in self.page_listbox.curselection()
-                if (index := self._session_index_for_row(row)) is not None]
+        return [
+            index
+            for row in self.page_listbox.curselection()
+            if (index := self._session_index_for_row(row)) is not None
+        ]
 
     def rotate_selected_left(self) -> None:
         indices = self._selected_entry_indices()
@@ -5683,7 +5730,8 @@ class UnifiedScanApp(
             status.set("Neutral correction model. The page will not be locally warped.")
 
         initial_editor_curves = tuple(
-            (float(curve["anchor"]), tuple(curve["points"])) for curve in state["curves"])
+            (float(curve["anchor"]), tuple(curve["points"])) for curve in state["curves"]
+        )
 
         def apply_points() -> bool:
             try:
@@ -5709,7 +5757,8 @@ class UnifiedScanApp(
                     self._loading_page_recipe = False
                 entry.current_image = result.image
                 entry.committed_processing = CommittedPageProcessing.from_result(
-                    request, result.diagnostics, result.image)
+                    request, result.diagnostics, result.image
+                )
                 diagnostics = result.diagnostics.dewarp
                 self.refresh_page_list(keep_entry_ids=(entry.entry_id,))
                 self._set_status(
@@ -5727,7 +5776,8 @@ class UnifiedScanApp(
 
         def close_editor(save=True) -> None:
             current_curves = tuple(
-                (float(curve["anchor"]), tuple(curve["points"])) for curve in state["curves"])
+                (float(curve["anchor"]), tuple(curve["points"])) for curve in state["curves"]
+            )
             if save and current_curves != initial_editor_curves:
                 apply_points()
                 return
@@ -6120,13 +6170,25 @@ class UnifiedScanApp(
 
     def _entries_for_export(self):
         if self.__dict__.get("_stage_drafts", {}) or self.__dict__.get("_stage_errors", {}):
-            raise ValueError("Pages have pending or failed stage changes. "
-                             "Wait for recalculation, retry, or discard changes before export.")
+            raise ValueError(
+                "Pages have pending or failed stage changes. "
+                "Wait for recalculation, retry, or discard changes before export."
+            )
         if self.export_scope_var.get() == "Selected pages":
             self._sync_page_selection_to_session()
             entries = self.session.selected_entries()
         else:
+            if self.session.has_quarantined_pages:
+                raise ValueError(
+                    "Some pages are unavailable. Review document recovery in the Qt "
+                    "workspace or explicitly choose Selected pages for export."
+                )
             entries = self.session.entries
+        if any(entry.recovery_required for entry in entries):
+            raise ValueError(
+                "A saved result could not be verified. Review and reprocess the affected "
+                "page in the Qt workspace before export."
+            )
         return entries
 
     def _snapshot_entries_for_export(self, entries):
@@ -6151,23 +6213,23 @@ class UnifiedScanApp(
 
     @staticmethod
     def _validate_pdf_layout_dpi(entries, export_dpi: int) -> None:
-        mismatches: list[tuple[str, int]] = []
+        mismatches = []
         for entry in entries:
             committed = entry.committed_processing
             if committed is None:
                 continue
             recipe = committed.recipe
-            if recipe.page_layout in {"a4", "letter"} and recipe.page_dpi != export_dpi:
-                mismatches.append((entry.name, recipe.page_dpi))
+            if recipe.page_layout in {"a4", "a5", "letter"} and recipe.page_dpi != export_dpi:
+                paper = "Letter" if recipe.page_layout == "letter" else recipe.page_layout.upper()
+                mismatches.append(f"{entry.name} ({paper}, {recipe.page_dpi} DPI)")
         if not mismatches:
             return
-        examples = ", ".join(f"{name} ({dpi} DPI)" for name, dpi in mismatches[:3])
+        examples = ", ".join(mismatches[:3])
         if len(mismatches) > 3:
             examples += f", and {len(mismatches) - 3} more"
         raise RuntimeError(
-            f"PDF DPI {export_dpi} would change the physical A4/Letter size of committed "
-            f"page(s): {examples}. Set PDF DPI to the committed value, or set the desired "
-            "DPI and apply the preview to those pages again."
+            f"Exporting at {export_dpi} DPI would change the physical size of {examples}. "
+            "Use the saved DPI or apply the preview to these pages again at the new DPI."
         )
 
     @staticmethod

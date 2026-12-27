@@ -27,8 +27,11 @@ def _read(path: Path) -> np.ndarray:
 
 
 def _tree(root: Path) -> dict[str, bytes]:
-    return {path.relative_to(root).as_posix(): path.read_bytes()
-            for path in root.rglob("*") if path.is_file()}
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in root.rglob("*")
+        if path.is_file()
+    }
 
 
 def test_byte_identical_across_destinations_and_global_rng_state(tmp_path: Path) -> None:
@@ -56,9 +59,18 @@ def test_manifest_loader_hashes_safe_paths_and_coverage(corpus) -> None:
     assert len(cases) == 12
     assert len({case["id"] for case in cases}) == len(cases)
     assert {case["category"] for case in cases} == {
-        "flat-text", "shaded-gradient", "spine-shadow", "hard-shadow", "colored-paper",
-        "colored-small-marks", "colored-seal", "photograph-panel-text", "table-fine-lines",
-        "sparse-control", "blank-control", "unrecoverable-blackout",
+        "flat-text",
+        "shaded-gradient",
+        "spine-shadow",
+        "hard-shadow",
+        "colored-paper",
+        "colored-small-marks",
+        "colored-seal",
+        "photograph-panel-text",
+        "table-fine-lines",
+        "sparse-control",
+        "blank-control",
+        "unrecoverable-blackout",
     }
     for case in cases:
         assert re.fullmatch(r"[a-z0-9-]+", case["id"])
@@ -89,10 +101,11 @@ def test_known_illumination_inverse_has_only_bounded_rounding_loss(corpus) -> No
         if kind == "gradient":
             field = 0.55 + 0.30 * x / (w - 1) + 0.15 * y / (h - 1)
         elif kind == "spine":
-            field = 1 - 0.65 * np.exp(-((x - 80) / 42) ** 2 / 2)
+            field = 1 - 0.65 * np.exp(-(((x - 80) / 42) ** 2) / 2)
         elif kind in {"hard", "blackout"}:
-            field = np.where((x > 180 + y * 0.30) & (x < 340 + y * 0.15),
-                             0 if kind == "blackout" else 0.45, 1)
+            field = np.where(
+                (x > 180 + y * 0.30) & (x < 340 + y * 0.15), 0 if kind == "blackout" else 0.45, 1
+            )
         else:
             assert kind == "identity"
             field = np.ones((h, w))
@@ -128,8 +141,7 @@ def test_noop_controls_preserve_exact_pixels_and_png_bytes(corpus) -> None:
 
 def test_references_preserve_color_stamps_fine_tables_and_controls(corpus) -> None:
     root, manifest = corpus
-    references = {case["category"]: _read(root / case["reference"])
-                  for case in manifest["cases"]}
+    references = {case["category"]: _read(root / case["reference"]) for case in manifest["cases"]}
     for category in ("colored-small-marks", "colored-seal"):
         rgb = cv2.cvtColor(references[category], cv2.COLOR_BGR2RGB)
         np.testing.assert_array_equal(rgb[314, 44], [45, 55, 190])
@@ -146,7 +158,11 @@ def test_references_preserve_color_stamps_fine_tables_and_controls(corpus) -> No
     assert np.unique(photo[150:320, 40:440].reshape(-1, 3), axis=0).shape[0] > 1000
     assert np.all(references["blank-control"] == 240)
     sparse = references["sparse-control"]
-    assert 0 < np.count_nonzero(np.any(sparse != 240, axis=2)) < sparse.shape[0] * sparse.shape[1] / 100
+    assert (
+        0
+        < np.count_nonzero(np.any(sparse != 240, axis=2))
+        < sparse.shape[0] * sparse.shape[1] / 100
+    )
 
 
 def test_provenance_and_separate_information_loss_contract(corpus) -> None:
@@ -158,8 +174,11 @@ def test_provenance_and_separate_information_loss_contract(corpus) -> None:
     assert manifest["runnerPolicy"]["referenceLeak"] is False
     assert manifest["runnerPolicy"]["allowedImageField"] == "input"
     assert "reference" in manifest["runnerPolicy"]["evaluationOnly"]
-    lost_ids = {case["id"] for case in manifest["cases"]
-                if case["generationTruth"]["recoverability"] == "information-lost"}
+    lost_ids = {
+        case["id"]
+        for case in manifest["cases"]
+        if case["generationTruth"]["recoverability"] == "information-lost"
+    }
     assert lost_ids == {item["id"] for item in manifest["unrecoverableCases"]} == {"lighting-12"}
 
 

@@ -1,3 +1,4 @@
+import cv2
 import numpy as np
 
 from uniscan.core.spread import (
@@ -66,6 +67,23 @@ def test_detect_gutter_offset_spread() -> None:
     candidate = detect_spread_gutter(image)
     assert candidate is not None
     assert abs(candidate.x - 320) < 20
+
+
+def test_dense_letters_near_gutter_stay_on_their_page() -> None:
+    gutter_x = 360
+    image = _make_synthetic_spread(gutter_x=gutter_x, gutter_width=8, gutter_dark=90)
+    # Aligned strokes compete with the fainter binding and lie closer to the centre.
+    for y in range(24, 480, 24):
+        cv2.putText(
+            image, "ABC", (400, y), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (30,) * 3, 2, cv2.LINE_AA
+        )
+
+    mirrored_x = image.shape[1] - 1 - gutter_x
+    for spread, expected_x in ((image, gutter_x), (cv2.flip(image, 1), mirrored_x)):
+        result = split_spread_analyzed(spread)
+        assert result.candidate is not None
+        assert len(result.pages) == 2
+        assert abs(result.pages[0].shape[1] - expected_x) <= 4
 
 
 def test_no_gutter_single_page_returns_none() -> None:

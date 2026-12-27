@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 import pytest
 
+from uniscan.io import imwrite_unicode
 from uniscan.office_lens.adapter import (
     CLASSIFIER_MODEL,
     OfficeLensOnnx,
@@ -365,9 +366,9 @@ def test_luminance_normalization_preserves_midrange_ramp_order(
 
 def test_byom_file_flow_reports_and_saves_all_outputs(tmp_path, monkeypatch) -> None:
     _configure_fake_byom(tmp_path, monkeypatch)
-    source = tmp_path / "scene.png"
+    source = tmp_path / "сцена.png"
     rgb, quad = _scene()
-    cv2.imwrite(str(source), cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+    assert imwrite_unicode(source, cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
     runner = OfficeLensOnnx()
 
     result = runner.process_file(source, mode="document")
@@ -376,7 +377,7 @@ def test_byom_file_flow_reports_and_saves_all_outputs(tmp_path, monkeypatch) -> 
 
     assert report["quadMask"]["shape"] == [256, 256]
     assert outputs["outputs"]["mask"].endswith("_quad_mask.png")
-    assert (tmp_path / "out" / "scene_quad_overlay.png").is_file()
+    assert (tmp_path / "out" / "сцена_quad_overlay.png").is_file()
     assert "cleanup" in outputs["outputs"]
 
     warped_path = tmp_path / "manual-warp.png"
@@ -387,9 +388,9 @@ def test_byom_file_flow_reports_and_saves_all_outputs(tmp_path, monkeypatch) -> 
 
 def test_overlay_without_quad_and_office_lens_cli(tmp_path, capsys, monkeypatch) -> None:
     _configure_fake_byom(tmp_path, monkeypatch)
-    source = tmp_path / "scene.png"
+    source = tmp_path / "сцена.png"
     image, _quad = _scene()
-    cv2.imwrite(str(source), cv2.cvtColor(image, cv2.COLOR_RGB2BGR))
+    assert imwrite_unicode(source, cv2.cvtColor(image, cv2.COLOR_RGB2BGR))
     no_quad = tmp_path / "no-quad.png"
     save_overlay(source, None, no_quad)
     assert no_quad.is_file()
@@ -398,7 +399,7 @@ def test_overlay_without_quad_and_office_lens_cli(tmp_path, capsys, monkeypatch)
 
     out_dir = tmp_path / "cli-out"
     assert office_lens_main([str(source), "--out", str(out_dir), "--mode", "photo"]) == 0
-    report_path = out_dir / "scene_onnx_report.json"
+    report_path = out_dir / "сцена_onnx_report.json"
     assert json.loads(report_path.read_text(encoding="utf-8"))["mode"] == "photo"
     assert "Saved:" in capsys.readouterr().out
 

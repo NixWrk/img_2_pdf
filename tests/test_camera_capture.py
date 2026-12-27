@@ -84,12 +84,17 @@ def synthetic(monkeypatch):
     iteration_gate.set()
     first_frames = []
     probe_threads = []
+    indices = [0, 2]
+    probe_gate = threading.Event()
+    probe_gate.set()
     # Deterministic failure/rollback test, independent of platform backend count.
     monkeypatch.setattr("uniscan.io.camera_service.fallback_api_preferences", lambda _pref: ())
 
     def device_factory(index, _backend):
         opened.set()
         assert open_gate.wait(4)
+        if index not in indices:
+            raise RuntimeError(f"Synthetic camera {index} is disconnected")
         device = SyntheticDevice(index)
         devices.append(device)
         return device
@@ -108,7 +113,8 @@ def synthetic(monkeypatch):
 
     def probe(**_kwargs):
         probe_threads.append(threading.get_ident())
-        return [0, 2]
+        assert probe_gate.wait(4)
+        return indices.copy()
 
     service = CameraCapture(
         camera_factory=camera_factory,
@@ -126,10 +132,13 @@ def synthetic(monkeypatch):
         "iteration_gate": iteration_gate,
         "first_frames": first_frames,
         "probe_threads": probe_threads,
+        "indices": indices,
+        "probe_gate": probe_gate,
     }
     try:
         yield context
     finally:
+        probe_gate.set()
         open_gate.set()
         iteration_gate.set()
         assert service.shutdown(timeout=4)
@@ -463,13 +472,68 @@ def qt_widget(qt_app, synthetic, monkeypatch):
         qt_app.processEvents()
 
 
-def test_qt_constructs_inactive_with_async_discovery(qt_app, qt_widget, synthetic):
+def test_qt_discovers_on_first_open_and_explicit_find_only(qt_app, qt_widget, synthetic):
     widget, _pages, _statuses, _threads = qt_widget
-    pump(qt_app, lambda: widget._device_job is None)
-    assert widget.device_combo.count() == 2
+    service = widget.service
+    widget._poll()
+    assert widget._device_job is None and not service.snapshot().active
     assert not widget.capture_one_button.isEnabled()
-    assert not synthetic["devices"]
+    assert not synthetic["probe_threads"] and not synthetic["opened"].is_set()
     assert not widget.advanced_panel.isVisible()
+
+    synthetic["indices"][:] = [2, 4]
+    synthetic["probe_gate"].clear()
+    widget.show()
+    pump(qt_app, lambda: bool(synthetic["probe_threads"]))
+    assert not service.snapshot().active
+    assert not widget.capture_one_button.isEnabled()
+    assert not widget.find_button.isEnabled() and not widget.reconnect_button.isEnabled()
+    widget.set_retake_target("Sheet to replace")
+    assert not service.snapshot().active
+    widget.set_retake_target(None)
+    synthetic["probe_gate"].set()
+    pump(qt_app, widget.capture_one_button.isEnabled)
+    assert [widget.device_combo.itemData(i) for i in range(widget.device_combo.count())] == [2, 4]
+    assert [device.index for device in synthetic["devices"]] == [2]
+
+    widget.device_combo.setCurrentIndex(widget.device_combo.findData(4))
+    pump(qt_app, widget.capture_one_button.isEnabled)
+    widget.hide()
+    pump(qt_app, lambda: service.snapshot().state == "closed")
+    widget.show()
+    pump(qt_app, widget.capture_one_button.isEnabled)
+    assert [device.index for device in synthetic["devices"]] == [2, 4, 4]
+    assert synthetic["probe_threads"] == [service._thread.ident]
+
+    # Unplug the current device. Trying to restore it inside enumeration would
+    # hide the successful probe behind an open failure.
+    synthetic["indices"][:] = [7]
+    widget.find_button.click()
+    pump(qt_app, widget.capture_one_button.isEnabled)
+    assert widget.device_combo.count() == 1 and widget.device_combo.currentData() == 7
+    assert [device.index for device in synthetic["devices"]] == [2, 4, 4, 7]
+    assert synthetic["probe_threads"] == [service._thread.ident] * 2
+    assert all(device.releases == [service._thread.ident] for device in synthetic["devices"][:-1])
+
+
+@pytest.mark.parametrize("reopen_during_probe", [False, True])
+def test_qt_navigation_during_first_probe(qt_app, qt_widget, synthetic, reopen_during_probe):
+    widget, *_ = qt_widget
+    synthetic["indices"][:] = [4]
+    synthetic["probe_gate"].clear()
+    widget.show()
+    pump(qt_app, lambda: bool(synthetic["probe_threads"]))
+    widget.hide()
+    if reopen_during_probe:
+        widget.show()
+    synthetic["probe_gate"].set()
+    pump(qt_app, lambda: widget._device_job is None)
+    if not reopen_during_probe:
+        assert not synthetic["opened"].is_set()
+        widget.show()
+    pump(qt_app, widget.capture_one_button.isEnabled)
+    assert [device.index for device in synthetic["devices"]] == [4]
+    assert synthetic["probe_threads"] == [widget.service._thread.ident]
 
 
 def test_qt_preview_copies_bgr_pixels_without_modifying_capture(qt_app):
@@ -547,6 +611,112 @@ def test_qt_publication_failure_does_not_claim_pages_added(qt_app, qt_widget):
     assert widget.recent_label.text() == "Latest capture: none"
 
 
+def test_qt_late_publication_acknowledgement_after_shutdown(qt_app, qt_widget):
+    widget, _, statuses, _ = qt_widget
+    widget._on_pages = lambda _pages: "pending-job"
+    widget.show()
+    pump(qt_app, widget.capture_one_button.isEnabled)
+    widget.capture_one_button.click()
+    pump(qt_app, lambda: widget._delivery_job == "pending-job")
+    widget.shutdown()
+    status_count = len(statuses)
+    assert not widget.finish_delivery("pending-job")
+    assert len(statuses) == status_count and widget.recent_label.text() == "Latest capture: none"
+
+
+@pytest.mark.parametrize("retry", [True, False], ids=["retry", "discard"])
+def test_qt_cancel_detached_camera_publication(
+    qt_app, synthetic, tmp_path_factory, monkeypatch, retry
+):
+    from PySide6.QtWidgets import QMessageBox
+
+    from uniscan.application.controller import ApplicationController
+    from uniscan.core import pipeline
+    from uniscan.ui import qt_capture
+    from uniscan.ui.qt_app import UniScanWindow
+
+    pixels = np.full((201, 301, 3), (30, 45, 50), np.uint8)
+    cv2.rectangle(pixels, (40, 20), (260, 180), (220, 235, 245), -1)
+    buffer = pixels.copy()
+
+    def read(_device):
+        time.sleep(0.003)
+        return True, buffer
+
+    # Hold the real detector until the user can navigate away and cancel.
+    gate = threading.Event()
+    entered = threading.Event()
+    detect = pipeline.scan_with_document_detector
+
+    def detect_when_released(image, **kwargs):
+        entered.set()
+        assert gate.wait(10)
+        return detect(image, **kwargs)
+
+    monkeypatch.setattr(pipeline, "scan_with_document_detector", detect_when_released)
+    monkeypatch.setattr(SyntheticDevice, "read", read)
+    monkeypatch.setattr(qt_capture, "CameraCapture", lambda: synthetic["service"])
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _p, _t, message: warnings.append(message))
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
+    controller = ApplicationController(tmp_path_factory.mktemp("cam"))
+    window = UniScanWindow(controller)
+    camera = window.capture
+    try:
+        window.show()
+        qt_app.processEvents()
+        assert not synthetic["probe_threads"] and not synthetic["opened"].is_set()
+        window.tabs.setCurrentWidget(camera)
+        pump(qt_app, camera.capture_one_button.isEnabled)
+        camera.capture_one_button.click()
+        pump(qt_app, entered.is_set)
+        (first_job,) = controller.job_ids
+        frames = camera._undelivered_pages
+        assert len(frames) == 1 and not np.shares_memory(frames[0][1], buffer)
+        window.tabs.setCurrentIndex(0)
+        pump(
+            qt_app,
+            lambda: (
+                camera.service.snapshot().state == "closed" and window.cancel_button.isVisible()
+            ),
+        )
+        buffer.fill(0)
+        window.cancel_button.click()
+        gate.set()
+        pump(qt_app, lambda: not controller.busy)
+        assert len(controller.session) == 0
+        assert camera._undelivered_pages is frames
+        np.testing.assert_array_equal(frames[0][1], pixels)
+        assert camera.recent_label.text() == "Latest capture: none"
+
+        window.tabs.setCurrentWidget(camera)
+        assert not camera.capture_one_button.isEnabled()
+        if retry:
+            camera.retry_button.click()
+            camera.retry_button.click()
+            (second_job,) = controller.job_ids
+            assert second_job != first_job
+            assert not camera.finish_delivery(first_job)
+            pump(qt_app, lambda: not controller.busy, timeout=15)
+            (entry,) = controller.session.entries
+            np.testing.assert_array_equal(entry.raw_image, pixels)
+            assert camera.recent_label.text() == "Latest capture: 1 page"
+        else:
+            camera.discard_button.click()
+            assert not controller.busy and len(controller.session) == 0
+            assert camera.recent_label.text() == "Latest capture: none"
+        assert not camera.has_pending_delivery and len(synthetic["first_frames"]) == 1
+        assert not controller.errors and not warnings
+    finally:
+        gate.set()
+        window.close()
+        window._preview_executor.shutdown(wait=True, cancel_futures=True)
+        camera._detector_executor.shutdown(wait=True)
+        assert controller.wait_closed(5)
+        window.deleteLater()
+        qt_app.processEvents()
+
+
 def test_qt_leaving_tab_mid_burst_cancels_and_never_delivers_pages(qt_app, qt_widget):
     widget, pages, statuses, _threads = qt_widget
     widget.show()
@@ -597,10 +767,9 @@ def test_qt_invalid_custom_resolution_and_shutdown_are_nonblocking(qt_app, qt_wi
     widget.custom_resolution.setText("0x480")
     widget.custom_apply_button.click()
     assert "positive dimensions" in statuses[-1]
-    pump(qt_app, lambda: widget._device_job is None)
     synthetic["open_gate"].clear()
     widget.set_active(True)
-    assert synthetic["opened"].wait(1)
+    pump(qt_app, synthetic["opened"].is_set)
     started = time.monotonic()
     widget.shutdown()
     assert time.monotonic() - started < 0.15

@@ -80,7 +80,7 @@ def pump(app, predicate, timeout=5.0):
 
 
 @pytest.fixture
-def desktop(monkeypatch):
+def desktop(monkeypatch, quiet_tk):
     if os.name != "nt" and not os.environ.get("DISPLAY"):
         pytest.skip("Desktop UX tests need a Windows desktop or Xvfb")
     from uniscan.ui import app as app_module
@@ -90,16 +90,16 @@ def desktop(monkeypatch):
         state_path = Path(state_dir)
         session = CaptureSession(PageStore(state_path / "pages"))
         monkeypatch.setenv("UNISCAN_STATE_DIR", state_dir)
-        monkeypatch.setattr(app_module, "default_autosave_path", lambda: state_path / "autosave.json")
         monkeypatch.setattr(
-            app_module, "acquire_autosave_lock",
-            lambda _path: SimpleNamespace(release=lambda: None),
+            app_module, "default_autosave_path", lambda: state_path / "autosave.json"
         )
         monkeypatch.setattr(app_module, "load_or_create_session", lambda _path: (session, False))
         monkeypatch.setattr(CaptureSession, "save_manifest", lambda *_args, **_kwargs: None)
         monkeypatch.setattr(app_module.UnifiedScanApp, "_save_stage_drafts", lambda self: None)
         monkeypatch.setattr(app_module.UnifiedScanApp, "_restore_stage_drafts", lambda self: None)
-        monkeypatch.setattr(app_module.UnifiedScanApp, "_start_startup_diagnostics", lambda self: None)
+        monkeypatch.setattr(
+            app_module.UnifiedScanApp, "_start_startup_diagnostics", lambda self: None
+        )
         FakeCamera.instances = []
         monkeypatch.setattr(app_module, "CameraService", FakeCamera)
         monkeypatch.setattr(app_module, "list_camera_device_names", lambda: ["Test camera"])
@@ -113,13 +113,20 @@ def desktop(monkeypatch):
                 if hasattr(capture_module, name):
                     monkeypatch.setattr(capture_module, name, value)
         monkeypatch.setattr(
-            app_module, "estimate_textline_dewarp_model",
+            app_module,
+            "estimate_textline_dewarp_model",
             lambda _image: (None, SimpleNamespace(reason="Neutral test geometry")),
         )
         errors = []
-        monkeypatch.setattr(app_module.messagebox, "showerror", lambda *args, **kw: errors.append(args))
-        monkeypatch.setattr(app_module.messagebox, "showwarning", lambda *args, **kw: errors.append(args))
-        monkeypatch.setattr(app_module.messagebox, "showinfo", lambda *args, **kw: errors.append(args))
+        monkeypatch.setattr(
+            app_module.messagebox, "showerror", lambda *args, **kw: errors.append(args)
+        )
+        monkeypatch.setattr(
+            app_module.messagebox, "showwarning", lambda *args, **kw: errors.append(args)
+        )
+        monkeypatch.setattr(
+            app_module.messagebox, "showinfo", lambda *args, **kw: errors.append(args)
+        )
         app = app_module.UnifiedScanApp()
         app.report_callback_exception = lambda *args: errors.append(args)
         # No camera mode probing or detector inference is needed for tab behavior.
@@ -153,7 +160,9 @@ def seed_pages(app):
         result = process_document_page(image, request)
         entry.current_image = result.image
         entry.committed_processing = CommittedPageProcessing.from_result(
-            request, result.diagnostics, result.image,
+            request,
+            result.diagnostics,
+            result.image,
         )
         entries.append(entry)
     # Hidden pages before and between matching rows expose row/index confusion.
@@ -183,12 +192,15 @@ def assert_visible(app, entries):
 def commit_manual_deskew(entry):
     request = replace(
         entry.committed_processing.recipe.to_request(),
-        deskew_method="manual", deskew_angle_degrees=3.0,
+        deskew_method="manual",
+        deskew_angle_degrees=3.0,
     )
     result = process_document_page(entry.original_image, request)
     entry.current_image = result.image
     entry.committed_processing = CommittedPageProcessing.from_result(
-        request, result.diagnostics, result.image,
+        request,
+        result.diagnostics,
+        result.image,
     )
 
 
@@ -200,36 +212,49 @@ def commit_manual_deskew(entry):
         pytest.param(PageProcessingRequest(dewarp_method="auto"), False, id="auto-without-model"),
         pytest.param(
             PageProcessingRequest(perspective_points=((0, 0), (9, 0), (9, 9), (0, 9))),
-            True, id="persisted-boundaries",
+            True,
+            id="persisted-boundaries",
         ),
         pytest.param(
             PageProcessingRequest(deskew_method="manual", deskew_angle_degrees=3),
-            True, id="explicit-angle",
+            True,
+            id="explicit-angle",
         ),
         pytest.param(
             PageProcessingRequest(shadow_protected_region=(0.1, 0.1, 0.3, 0.4)),
-            True, id="protected-region",
+            True,
+            id="protected-region",
         ),
         *[
             pytest.param(
-                PageProcessingRequest(dewarp_model=DewarpModel(
-                    method="textline", control_points=((0, 0), (0.5, 0.03), (1, 0)),
-                    source=source,
-                )),
-                True, id=f"persisted-model-{source}",
+                PageProcessingRequest(
+                    dewarp_model=DewarpModel(
+                        method="textline",
+                        control_points=((0, 0), (0.5, 0.03), (1, 0)),
+                        source=source,
+                    )
+                ),
+                True,
+                id=f"persisted-model-{source}",
             )
             for source in ("automatic", "user")
         ],
     ],
 )
-def test_custom_settings_predicate_describes_recipe_without_claiming_edit_origin(processing_request, expected):
+def test_custom_settings_predicate_describes_recipe_without_claiming_edit_origin(
+    processing_request, expected
+):
     from uniscan.ui.workspace_presentation import page_has_manual_edits
 
-    entry = SimpleNamespace(committed_processing=(
-        None if processing_request is None else SimpleNamespace(
-            recipe=ProcessingRecipe.from_request(processing_request),
+    entry = SimpleNamespace(
+        committed_processing=(
+            None
+            if processing_request is None
+            else SimpleNamespace(
+                recipe=ProcessingRecipe.from_request(processing_request),
+            )
         )
-    ))
+    )
     assert page_has_manual_edits(entry) is expected
 
 
@@ -271,7 +296,9 @@ def test_empty_state_file_action_dispatches_selected_sources(desktop, monkeypatc
     for source in sources:
         source.touch()
     imported = []
-    monkeypatch.setattr(app_module.filedialog, "askopenfilenames", lambda **kw: tuple(map(str, sources)))
+    monkeypatch.setattr(
+        app_module.filedialog, "askopenfilenames", lambda **kw: tuple(map(str, sources))
+    )
     monkeypatch.setattr(desktop, "_import_paths", lambda *, paths: imported.append(paths))
     desktop.workspace_empty_files_button.invoke()
     assert imported == [sources], "The empty-state action must actually invoke file import"
@@ -290,13 +317,15 @@ def test_folder_action_dispatches_folder_import(desktop, monkeypatch, tmp_path, 
     if entry_action == "toolbar":
         button = desktop.toolbar_add_folder_button
     else:
+
         def descendants(parent):
             for child in parent.winfo_children():
                 yield child
                 yield from descendants(child)
 
         buttons = [
-            widget for widget in descendants(desktop.workspace_empty_state)
+            widget
+            for widget in descendants(desktop.workspace_empty_state)
             if isinstance(widget, type(desktop.workspace_empty_files_button))
             and "folder" in widget.cget("text").lower()
         ]
@@ -376,7 +405,9 @@ def test_filtered_reorder_moves_the_selected_document_page(desktop, direction):
         app.move_selected_down()
         expected = [entries[0], entries[2], entries[1], entries[3]]
         moved = entries[1]
-    assert [entry.entry_id for entry in app.session.entries] == [entry.entry_id for entry in expected]
+    assert [entry.entry_id for entry in app.session.entries] == [
+        entry.entry_id for entry in expected
+    ]
     assert_visible(app, [entries[1], entries[3]])
     assert selected_ids(app) == [moved.entry_id]
     assert app._single_selected_entry()[1] is moved
@@ -389,7 +420,9 @@ def test_filtered_delete_removes_only_selected_page_identity(desktop):
     app._set_page_filter("Needs review")
     select_rows(app, 1)
     app.delete_selected_pages()
-    assert [entry.entry_id for entry in app.session.entries] == [entry.entry_id for entry in entries[:3]]
+    assert [entry.entry_id for entry in app.session.entries] == [
+        entry.entry_id for entry in entries[:3]
+    ]
     assert_visible(app, [entries[1]])
     for entry in app.session.entries:
         np.testing.assert_array_equal(entry.original_image, original_pixels[entry.entry_id])
@@ -454,7 +487,10 @@ def test_filtered_context_menu_selects_and_moves_the_clicked_page(desktop, monke
     calls = []
     monkeypatch.setattr(app.page_context_menu, "tk_popup", lambda x, y: calls.append((x, y)))
     monkeypatch.setattr(app.page_context_menu, "grab_release", lambda: calls.append("released"))
-    assert app._show_page_context_menu(SimpleNamespace(y=y + height // 2, x_root=10, y_root=20)) == "break"
+    assert (
+        app._show_page_context_menu(SimpleNamespace(y=y + height // 2, x_root=10, y_root=20))
+        == "break"
+    )
     assert calls == [(10, 20), "released"]
     assert selected_ids(app) == [entries[3].entry_id]
     assert app._single_selected_entry()[1] is entries[3]
@@ -529,8 +565,11 @@ def test_stage_advanced_disclosure_follows_stage_without_creating_edits(desktop)
     app.update()
     assert app.stage_advanced_frames["lighting"].winfo_ismapped()
     assert not app.stage_advanced_frames["deskew"].winfo_ismapped()
-    assert all(not frame.winfo_ismapped() for stage, frame in app.stage_advanced_frames.items()
-               if stage != "lighting")
+    assert all(
+        not frame.winfo_ismapped()
+        for stage, frame in app.stage_advanced_frames.items()
+        if stage != "lighting"
+    )
     app.stage_advanced_toggle.invoke()
     app.update()
     assert not any(frame.winfo_ismapped() for frame in app.stage_advanced_frames.values())
@@ -559,7 +598,9 @@ def test_retry_and_discard_are_contextual_to_failed_selected_page(desktop):
 
 
 @pytest.mark.parametrize("intent,expected_method", [("Automatic", "hybrid"), ("Disable", "none")])
-def test_stage_intent_changes_only_filtered_page_and_current_stage(desktop, monkeypatch, intent, expected_method):
+def test_stage_intent_changes_only_filtered_page_and_current_stage(
+    desktop, monkeypatch, intent, expected_method
+):
     app = desktop
     entries = seed_pages(app)
     commit_manual_deskew(entries[3])
@@ -568,9 +609,14 @@ def test_stage_intent_changes_only_filtered_page_and_current_stage(desktop, monk
     app.stage_buttons["deskew"].invoke()
     before = entries[3].committed_processing.recipe.to_request()
     queued = []
-    monkeypatch.setattr(app, "_queue_stage_request", lambda entry, request: queued.append((entry, request)))
-    button = next(widget for widget in app.stage_mode_actions.winfo_children()
-                  if widget.cget("text") == intent)
+    monkeypatch.setattr(
+        app, "_queue_stage_request", lambda entry, request: queued.append((entry, request))
+    )
+    button = next(
+        widget
+        for widget in app.stage_mode_actions.winfo_children()
+        if widget.cget("text") == intent
+    )
     button.invoke()
     assert len(queued) == 1
     entry, processing_request = queued[0]
@@ -583,7 +629,9 @@ def test_stage_intent_changes_only_filtered_page_and_current_stage(desktop, monk
 
 
 @pytest.mark.parametrize("entry_action", ["toolbar", "empty_state", "tabs_api"])
-def test_camera_workspace_round_trip_releases_fake_camera_and_keeps_selection(desktop, entry_action):
+def test_camera_workspace_round_trip_releases_fake_camera_and_keeps_selection(
+    desktop, entry_action
+):
     app = desktop
     if entry_action != "empty_state":
         entries = seed_pages(app)
@@ -621,13 +669,23 @@ def test_camera_workspace_round_trip_releases_fake_camera_and_keeps_selection(de
 def open_geometry_editor(app, editor):
     if editor == "corners":
         app.open_manual_corners_editor()
-        pump(app, lambda: app.corner_resize_job is None and
-             app.corner_source_canvas.bbox("source-image") is not None)
+        pump(
+            app,
+            lambda: (
+                app.corner_resize_job is None
+                and app.corner_source_canvas.bbox("source-image") is not None
+            ),
+        )
         return app.corner_editor_state, app.corner_source_canvas
     else:
         app.open_dewarp_points_editor()
-        pump(app, lambda: app.dewarp_resize_job is None and
-             app.dewarp_source_canvas.bbox("dewarp-source") is not None)
+        pump(
+            app,
+            lambda: (
+                app.dewarp_resize_job is None
+                and app.dewarp_source_canvas.bbox("dewarp-source") is not None
+            ),
+        )
         return app.dewarp_editor_state, app.dewarp_source_canvas
 
 
@@ -659,7 +717,9 @@ def test_geometry_stage_navigation_keeps_filtered_page_identity(desktop, stage, 
 
 
 @pytest.mark.parametrize("stage,editor", [("boundary", "corners"), ("dewarp", "waves")])
-def test_leaving_dirty_geometry_saves_old_identity_and_selects_clicked_filtered_page(desktop, stage, editor):
+def test_leaving_dirty_geometry_saves_old_identity_and_selects_clicked_filtered_page(
+    desktop, stage, editor
+):
     app = desktop
     entries = seed_pages(app)
     app._set_page_filter("Needs review")
@@ -691,10 +751,13 @@ def test_leaving_dirty_geometry_saves_old_identity_and_selects_clicked_filtered_
     assert app._single_selected_entry()[1] is entries[1]
     assert selected_ids(app) == [entries[1].entry_id]
     assert entries[3].committed_processing.recipe.to_payload() != before_recipes[3]
-    assert [entry.committed_processing.recipe.to_payload() for entry in entries[:3]] == before_recipes[:3]
+    assert [
+        entry.committed_processing.recipe.to_payload() for entry in entries[:3]
+    ] == before_recipes[:3]
     for entry, original in zip(entries, before_sources):
         np.testing.assert_array_equal(entry.original_image, original)
     expected = process_document_page(
-        before_sources[3], entries[3].committed_processing.recipe.to_request(),
+        before_sources[3],
+        entries[3].committed_processing.recipe.to_request(),
     ).image
     np.testing.assert_array_equal(entries[3].current_image, expected)

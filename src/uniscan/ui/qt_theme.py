@@ -1,8 +1,10 @@
 """Archive: warm paper-adjacent chrome, forest accents and quiet native controls."""
 
-from PySide6.QtGui import QColor, QPalette
 from pathlib import Path
 
+from PySide6.QtGui import QColor, QIcon, QPalette
+
+from uniscan.ui.qt_icons import icon, scanner_mark
 from uniscan.ui.qt_tokens import archive_tokens
 
 
@@ -16,6 +18,7 @@ def apply_theme(application, *, dark=False):
         QPalette.ColorRole.Base: archive["chrome"],
         QPalette.ColorRole.AlternateBase: archive["surface"],
         QPalette.ColorRole.Text: archive["text"],
+        QPalette.ColorRole.PlaceholderText: archive["muted"],
         QPalette.ColorRole.Button: archive["chrome"],
         QPalette.ColorRole.ButtonText: archive["text"],
         QPalette.ColorRole.Highlight: archive["accent"],
@@ -26,7 +29,11 @@ def apply_theme(application, *, dark=False):
     for role, color in colors.items():
         palette.setColor(role, QColor(color))
     muted = QColor(archive["disabled"])
-    for role in (QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText, QPalette.ColorRole.WindowText):
+    for role in (
+        QPalette.ColorRole.Text,
+        QPalette.ColorRole.ButtonText,
+        QPalette.ColorRole.WindowText,
+    ):
         palette.setColor(QPalette.ColorGroup.Disabled, role, muted)
     application.setPalette(palette)
     if not application.property("uniscanFontScaled"):
@@ -44,29 +51,52 @@ def apply_theme(application, *, dark=False):
     sheet = """
         QWidget { color: @text; }
         QWidget:disabled { color: @disabled; }
-        QToolBar#documentToolbar { background: @chrome; border: none;
-            border-bottom: 1px solid @line; padding: 12px 20px; spacing: 10px; }
-        QLabel#brand { font-size: 21px; font-weight: 600; padding-right: 18px; }
-        QToolBar::separator { width: 1px; background: @line; margin: 8px 10px; }
-        QToolButton { border: 2px solid transparent; border-radius: 4px; padding: 6px 10px; min-height: 24px; }
+        QMenuBar#documentMenu { background: @panel; border-bottom: 1px solid @line; }
+        QMenuBar#documentMenu::item { background: transparent; padding: 18px 12px; }
+        QMenuBar#documentMenu::item:selected { background: @hover; color: @accent; }
+        QMenu, QComboBox QAbstractItemView { background: @panel; border: 1px solid @line;
+            padding: 4px; selection-background-color: @accent; selection-color: @selected_text; }
+        QMenu::item { padding: 7px 24px; border-radius: 4px; }
+        QMenu::item:selected { color: @accent; background: @selection; }
+        QMenu::separator { background: @line; height: 1px; margin: 4px; }
+        QToolBar#documentToolbar { background: @panel; border: none; border-bottom: 1px solid @line;
+            padding: 4px 8px; spacing: 6px; }
+        QLabel#brand { font-size: 21px; font-weight: 600; }
+        QToolBar::separator { width: 1px; background: @line; margin: 9px 5px; }
+        QToolButton { border: 2px solid transparent; border-radius: 6px;
+            padding: 5px 7px; min-height: 24px; }
         QToolButton:hover { background: @hover; }
-        QToolButton#primaryAction { background: @primary; color: @primary_text; padding: 6px 16px; }
+        QToolButton#addFilesAction { padding-right: 18px; }
+        QToolButton#addFilesAction::menu-button { width: 20px; border: none; }
+        QToolButton#addFilesAction::menu-button:hover { background: @selection; }
+        QToolButton#addFilesAction::menu-arrow { image: url("@arrow_down"); width: 12px; height: 8px; }
+        QToolButton#primaryAction { background: @primary; color: @primary_text;
+            padding: 5px 11px; font-weight: 600; }
         QToolButton#primaryAction:hover { background: @primary_hover; }
         QToolButton:pressed { background: @selection; }
-        QPushButton { min-height: 26px; padding: 7px 10px; border-radius: 4px;
-            background: @chrome; border: 1px solid @line; }
+        QPushButton { min-height: 24px; padding: 6px 10px; border-radius: 6px;
+            background: @panel; border: 1px solid @line; }
         QPushButton:hover { border-color: @accent; background: @selection; }
+        QWidget#previewToolbar QPushButton { padding: 5px 9px; }
+        QPushButton#correctPage { color: @accent; font-weight: 600; }
+        QWidget#previewToolbar QPushButton:checked, QPushButton:checked {
+            color: @accent; border-color: @accent; background: @selection; }
         QPushButton:pressed { background: @hover; }
-        QPushButton[primary="true"] { background: @primary; color: @primary_text; border-color: @primary; }
+        QPushButton[primary="true"] { background: @primary; color: @primary_text;
+            border-color: @primary; font-weight: 600; }
         QPushButton[primary="true"]:hover { background: @primary_hover; }
         QPushButton[primary="true"]:pressed { background: @primary_hover; }
-        QPushButton:disabled, QToolButton:disabled { color: @disabled; background: @surface; }
+        QPushButton:disabled { color: @disabled; background: @surface; }
+        QToolButton:disabled { color: @disabled; }
         QToolButton#primaryAction:disabled, QPushButton[primary="true"]:disabled {
             color: @disabled; background: @surface; border-color: @line; }
         QPushButton:focus, QToolButton:focus { border: 2px solid @accent; }
         QToolButton#primaryAction:focus, QPushButton[primary="true"]:focus { border: 2px solid @primary_text; }
-        QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit { min-height: 26px;
-            background: @surface; border: 1px solid @line; border-radius: 4px; padding: 5px 8px; }
+        QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit { min-height: 24px;
+            background: @surface; border: 1px solid @line; border-radius: 6px; padding: 5px 8px; }
+        QComboBox#themePicker { background: @panel; }
+        QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, QLineEdit:hover {
+            border-color: @scroll; }
         QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QLineEdit:focus { border-color: @accent; }
         QComboBox::drop-down { border: none; width: 24px; }
         QComboBox::down-arrow { image: url("@arrow_down"); width: 12px; height: 8px; }
@@ -84,28 +114,41 @@ def apply_theme(application, *, dark=False):
             image: url("@arrow_down"); width: 12px; height: 8px; }
         QSpinBox, QDoubleSpinBox { padding-right: 26px; }
         QTabWidget::pane { border: none; }
-        QTabBar::tab { background: @chrome; padding: 10px 18px; border: none;
+        QTabBar::tab { background: @chrome; padding: 9px 16px; border: none;
             border-bottom: 2px solid transparent; color: @muted; }
-        QTabBar::tab:selected { color: @accent; border-bottom-color: @accent; }
+        QTabBar::tab:selected { color: @accent; border-bottom-color: @accent; font-weight: 600; }
         QTabBar::tab:hover { background: @hover; }
         QTabBar#stageNavigation { background: @chrome; }
-        QTabBar#stageNavigation::tab { padding: 14px 10px; }
+        QTabBar#stageNavigation::tab { padding: 8px 10px; }
+        QTabBar#stageNavigation QToolButton { padding: 0; background: @chrome; }
         QTabBar#stageNavigation::tab:selected { background: @chrome; font-weight: 600; }
-        QWidget#documentPage, QWidget#pageRail, QWidget#inspector { background: @chrome; }
-        QWidget#pageRail { border-right: 1px solid @line; }
-        QWidget#previewToolbar { background: @chrome; border-bottom: 1px solid @line; }
+        QWidget#documentPage, QWidget#pageRail, QWidget#inspector { background: @panel; }
+        QWidget#pageRail QPushButton, QWidget#boundaryReview QPushButton {
+            min-height: 24px; padding: 4px 6px; }
+        QWidget#previewToolbar { background: @panel; border-bottom: 1px solid @line;
+            border-top: 1px solid @line; }
+        QWidget#boundaryReview { background: @warning_surface; border-bottom: 1px solid @line; }
+        QLabel#pageTitle { font-weight: 600; }
+        QLabel#styleLabel, QLabel#pageCount, QLabel#emptyHint { color: @muted; }
+        QLabel#reviewNote { color: @warning; }
+        QLabel#previewNote { color: @muted; }
+        QLabel#previewCaption { background: @canvas; color: @canvas_text;
+            padding-top: 9px; font-weight: 600; }
         QWidget#editorArea { background: @canvas; }
-        QScrollArea#inspectorScroll { border: none; border-left: 1px solid @line; }
-        QLabel#panelHeading { font-size: 16px; font-weight: 600; }
+        QScrollArea#inspectorScroll { border: none; }
+        QLabel#panelHeading { font-size: 17px; font-weight: 600; }
         QLabel#inspectorHeading { font-size: 20px; font-weight: 600; }
-        QLabel#scopeNote { color: @muted; padding-bottom: 8px; }
+        QLabel#scopeNote { color: @muted; padding: 2px 0; }
         QLabel#stageState { color: @muted; }
-        QLabel#emptyHeading { font-size: 24px; font-weight: 600; }
+        QLabel#emptyHeading { font-size: 28px; font-weight: 600; }
         QWidget#emptyState { background: @chrome; }
-        QListWidget#pageList { border: none; background: @chrome; outline: none; }
+        QWidget#emptyState QPushButton { padding: 9px 16px; }
+        QListWidget#pageList { border: none; background: @panel; outline: none; }
         QSplitter::handle { background: @line; width: 1px; }
-        QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
-        QScrollBar::handle:vertical { background: @scroll; min-height: 36px; border-radius: 5px; }
+        QSplitter#comparison::handle { background: @scroll; width: 1px; }
+        QSplitter::handle:hover, QSplitter#comparison::handle:hover { background: @accent; }
+        QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }
+        QScrollBar::handle:vertical { background: @scroll; min-height: 36px; border-radius: 4px; }
         QScrollBar::handle:vertical:hover { background: @accent; }
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
@@ -114,26 +157,36 @@ def apply_theme(application, *, dark=False):
             border-radius: 3px; background: @surface; }
         QCheckBox::indicator:checked { background: @primary; border-color: @primary; image: url("@check"); }
         QCheckBox::indicator:disabled { background: @surface; border-color: @disabled; }
-        QStatusBar { background: @chrome; border-top: 1px solid @line; min-height: 48px; }
+        QStatusBar { background: @chrome; color: @muted; border-top: 1px solid @line;
+            min-height: 28px; padding-left: 6px; }
+        QStatusBar::item { border: none; }
+        QStatusBar QPushButton { padding: 3px 8px; }
         QGroupBox { margin-top: 12px; padding-top: 12px; }
         QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; }
     """
     for token in sorted(tokens, key=len, reverse=True):
         sheet = sheet.replace(token, tokens[token])
     application.setStyleSheet(sheet)
-    # ImageCanvas paints its QPalette.Base explicitly; keep the work surface
-    # distinct from input fields in both themes.
     for widget in application.allWidgets():
+        name = widget.objectName()
+        if name == "scannerMark":
+            widget.setPixmap(scanner_mark(38, dark=dark))
+            widget.window().setWindowIcon(QIcon(scanner_mark(64, dark=dark)))
+        elif name == "welcomeScanner":
+            widget.setPixmap(scanner_mark(120, dark=dark, welcome=True))
+        elif name == "workspaceTabs":
+            widget.setTabIcon(0, icon("workspace", dark=dark))
+            widget.setTabIcon(1, icon("camera", dark=dark))
         if widget.property("iconName"):
-            from uniscan.ui.qt_icons import icon
-            themed_icon = icon(widget.property("iconName"), dark=dark,
-                               primary=bool(widget.property("iconPrimary")))
+            themed_icon = icon(
+                widget.property("iconName"), dark=dark, primary=bool(widget.property("iconPrimary"))
+            )
             action = widget.defaultAction() if hasattr(widget, "defaultAction") else None
             if action is not None:
                 action.setIcon(themed_icon)
             else:
                 widget.setIcon(themed_icon)
-        if widget.objectName() in {"pageCanvas", "captureCanvas"}:
+        if name in {"pageCanvas", "captureCanvas"}:
             canvas_palette = QPalette(palette)
             canvas_palette.setColor(QPalette.ColorRole.Base, QColor(archive["canvas"]))
             canvas_palette.setColor(QPalette.ColorRole.Text, QColor(archive["canvas_text"]))

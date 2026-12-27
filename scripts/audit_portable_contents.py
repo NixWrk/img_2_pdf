@@ -78,9 +78,10 @@ MODEL_NOTICE_MARKERS = {
 
 def _approved_model_assets() -> dict[str, tuple[int, str]]:
     manifest = json.loads((ROOT / "src/uniscan/models/manifest.json").read_text(encoding="utf-8"))
+    bundled = ("uvdoc_graph", "uvdoc_data", "docshadow_sd7k")
     return {
         f"uniscan/models/{entry['filename']}".lower(): (entry["size"], entry["sha256"])
-        for entry in manifest["assets"].values()
+        for entry in (manifest["assets"][name] for name in bundled)
     }
 
 

@@ -7,7 +7,9 @@ Record Windows version, artifact SHA-256, camera model, and operator in the rele
 - [ ] Extract the ZIP into a new directory on a clean Windows 11 x64 machine.
 - [ ] Run `uniscan.exe doctor` and confirm all non-camera checks are `ok`.
 - [ ] Run `uniscan.exe doctor --camera --camera-index 0` with the target camera connected.
-- [ ] Start `uniscan.exe`; verify the Workspace renders without a neighboring Camera tab.
+- [ ] Start `uniscan.exe`; verify the document workspace opens and the camera remains idle until you choose Camera.
+- [ ] Check that **File → About UniScan…** shows **Qt · Book edition** and this executable's path.
+      Compare with `uniscan.exe doctor --gui-runtime` from outside the source checkout.
 - [ ] Confirm `--dewarp uvdoc` and `--shadow docshadow` run without downloading anything on the
       clean machine; inspect the JSON report for selected model, latency, and before/after evidence.
 
@@ -24,32 +26,39 @@ Record Windows version, artifact SHA-256, camera model, and operator in the rele
 
 ## Import, review, and export
 
+- [ ] Use **File → Add book…** with single pages and spreads. Check reading order, an isolated
+      note beside the spine, the printed border, the page numbers and a stamp. Check A5 and
+      white margins in the lossless PDF. Verify that pre-existing pages keep their settings.
+
+- [ ] Import a photographed spread and a scanned table with a heading above the grid.
+      Verify both halves, the heading and any marks in the margins in the exported files.
+- [ ] Open **Compare** after cropping a page. Check the original on the left and the
+      processed page on the right. Confirm **Keep full source** survives a restart.
+- [ ] Apply **Clean text** to pages with different crops and rotations. Verify that the
+      settings survive. Check a seal, pale strokes and thin rules at full resolution.
+- [ ] Try each **Despeckle** strength and verify that the edited document can be exported.
+
 - [ ] Import images by picker, drag-and-drop, and clipboard.
 - [ ] Import a multi-page PDF and cancel a second large import midway.
-- [ ] Move perspective corners, switch pages without an Apply Current step, and verify the previous
-      page was saved. Change the last page, choose Done, and verify it was saved too. Check Reset
-      and Auto Detect still replace the current corners.
-- [ ] Drag a perspective corner, split line, and wave point. Verify the magnifier remains circular,
-      centered directly on the cursor, and follows it without jumping to a canvas corner.
-- [ ] Open Adjust split, drag the gutter line using the full-resolution magnifier, preview both
-      output pages in Compare, and confirm Create 2 pages preserves the chosen position.
-- [ ] In inline wave editing, click Top, Middle, and Bottom directly without using a selector. Give
-      each curve a visibly different shape and vertical position, verify the full-resolution result
-      interpolates between all three, and confirm Apply points restores them after reopening.
-- [ ] Leave the first and last wave points away from the image edges. Verify both visible curve ends
-      continue with smooth cubic curvature based on 3-4 nearby points instead of turning into
-      horizontal or straight side segments.
-- [ ] Change processing controls and Preview without Apply; confirm export still uses the previous
-      committed page. Apply, then confirm preview and export use the new full-resolution result.
-- [ ] Start Apply on several large pages and cancel midway; confirm the background job remains
-      responsive and every page, recipe, and diagnostic rolls back to its pre-Apply state.
-- [ ] Export PNG/JPEG pages and a merged PDF; verify order and page count.
+- [ ] Import a still photo, then paste its pixels from the clipboard. With automatic processing
+      enabled, check that both pages get the same boundaries. Check still captures from the camera.
+- [ ] Move a corner, let processing finish, rotate the page and undo the rotation. Check the
+      source image and crop. Reset the boundary stage to automatic and inspect the recovered proposal.
+- [ ] In Spread, move the seam and create two pages. Verify both halves and their order.
+- [ ] Edit the top, middle and bottom page-wave curves and switch pages. Return to the first
+      page, compare its input and output, then restart and inspect the saved result.
+- [ ] Change a processing control and check that export pauses while the edit is pending.
+      Open the issue list, resolve the page and verify that export becomes available.
+- [ ] Process several large pages and cancel. Check the previous committed images and the
+      outstanding edits. Retry, then compare each page to the individually processed result.
+- [ ] Export page PNGs and PDFs with both compression profiles. Reopen them and compare
+      page count, order, physical size, and fine text at reading zoom.
 - [ ] Convert a PDF with different input-render and output PDF DPI values; verify both values in the
       report. Commit an A4/Letter page, change export DPI, confirm GUI export refuses the
       physical-size mismatch, then Apply at the new DPI and export successfully.
 - [ ] Try an oversized raster/PDF page and an A4/Letter allocation over the safe pixel limit;
       confirm processing fails closed before publication and preserves existing outputs.
-- [ ] Run `uniscan.exe convert --input INPUT --output OUTPUT.pdf --strict-detect`.
+- [ ] Run `uniscan.exe convert --input INPUT --output OUTPUT.pdf --detect --strict-detect`.
 - [ ] Force a failed conversion over an existing output and verify the old output is preserved.
 
 ## Optional Office Lens models

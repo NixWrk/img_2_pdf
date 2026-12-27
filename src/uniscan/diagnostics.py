@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from uniscan import __version__
 from uniscan.io.camera_service import CaptureFactory, CameraService, _opencv_capture_factory
 from uniscan.office_lens import CLASSIFIER_MODEL, QUAD_MODEL
 from uniscan.model_assets import model_asset, verify_model_asset
@@ -220,16 +221,30 @@ def _bundled_model_checks() -> tuple[DiagnosticCheck, ...]:
 
 
 def _gui_runtime_check() -> DiagnosticCheck:
-    """Initialize the portable GUI runtime and its platform plugin."""
+    """Construct the real workspace against isolated storage, without opening a camera."""
     try:
-        from PySide6.QtWidgets import QApplication, QWidget
+        from PySide6.QtWidgets import QApplication
+
+        from uniscan.application.controller import ApplicationController
+        from uniscan.ui.qt_app import UniScanWindow
 
         application = QApplication.instance() or QApplication([])
-        probe = QWidget()
-        probe.resize(320, 240)
-        application.processEvents()
-        probe.close()
-        return DiagnosticCheck("gui-runtime", True, "Qt initialized with " + application.platformName())
+        with tempfile.TemporaryDirectory(prefix="uniscan-gui-") as temporary:
+            controller = ApplicationController(Path(temporary))
+            try:
+                window = UniScanWindow(controller)
+                try:
+                    application.processEvents()
+                    if window.output_style.findData("Book") < 0:
+                        raise RuntimeError("The Qt workspace is missing the Book preset.")
+                finally:
+                    window.close()
+            finally:
+                controller.close()
+                controller.wait_closed()
+        return DiagnosticCheck(
+            "gui-runtime", True, "Qt workspace initialized with " + application.platformName()
+        )
     except Exception as exc:
         return DiagnosticCheck("gui-runtime", False, str(exc))
 
@@ -241,12 +256,14 @@ def run_diagnostics(
     camera_index: int = 0,
     capture_factory: CaptureFactory = _opencv_capture_factory,
 ) -> DiagnosticReport:
+    location = Path(sys.executable) if getattr(sys, "frozen", False) else Path(__file__).parent
     checks: list[DiagnosticCheck] = [
+        DiagnosticCheck("desktop", True, f"UniScan {__version__} / Qt / Book edition / {location}"),
         DiagnosticCheck(
             "python-version",
             sys.version_info >= (3, 11),
             platform.python_version(),
-        )
+        ),
     ]
     checks.extend(_module_checks(RUNTIME_MODULES))
     checks.extend(_bundled_model_checks())

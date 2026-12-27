@@ -20,15 +20,29 @@ def corpus(tmp_path):
         image[12:15, 8:55] = 20
         source = image.copy()
         if index:
-            source = (image.astype(float) * .6).astype(np.uint8)
+            source = (image.astype(float) * 0.6).astype(np.uint8)
         assert imwrite_unicode(root / f"input{index}.png", source)
         assert imwrite_unicode(root / f"ref{index}.png", image)
-        cases.append({"id": f"case-{index}", "input": f"input{index}.png",
-                      "reference": f"ref{index}.png", "output": f"out{index}.png",
-                      "category": "clean" if index == 0 else "shadow"})
-    (root / "manifest.json").write_text(json.dumps({
-        "schemaVersion": 1, "corpusVersion": "test-v1", "task": "lighting",
-        "metricWeights": {"ssim": .4, "edgeF1": .4, "psnr": .2}, "cases": cases}))
+        cases.append(
+            {
+                "id": f"case-{index}",
+                "input": f"input{index}.png",
+                "reference": f"ref{index}.png",
+                "output": f"out{index}.png",
+                "category": "clean" if index == 0 else "shadow",
+            }
+        )
+    (root / "manifest.json").write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "corpusVersion": "test-v1",
+                "task": "lighting",
+                "metricWeights": {"ssim": 0.4, "edgeF1": 0.4, "psnr": 0.2},
+                "cases": cases,
+            }
+        )
+    )
     return root
 
 
@@ -39,8 +53,13 @@ def test_identity_run_has_bound_outputs_and_preserves_clean_control(corpus, tmp_
     assert len(metadata["outputs"]) == 2
     assert len(metadata["implementationSha256"]) == 64
     assert len(metadata["sourceManifestIdentitySha256"]) == 64
-    assert metadata["outputs"]["case-0"]["inputSha256"] == metadata["outputs"]["case-0"]["outputSha256"]
-    evidence = runner.preservation_evidence(corpus, {"identity": candidate})["candidates"]["identity"]
+    assert (
+        metadata["outputs"]["case-0"]["inputSha256"]
+        == metadata["outputs"]["case-0"]["outputSha256"]
+    )
+    evidence = runner.preservation_evidence(corpus, {"identity": candidate})["candidates"][
+        "identity"
+    ]
     assert evidence[0]["cleanInputControl"] is True
     assert evidence[0]["cleanInputChangedPixelFraction"] == 0
     assert evidence[0]["darkPixelRecallProxy"] == 1
@@ -58,23 +77,30 @@ def test_failed_model_never_publishes_complete_metadata(corpus, tmp_path, monkey
 
     monkeypatch.setattr(runner, "_process", fail_second)
     with pytest.raises(RuntimeError, match="inference failed"):
-        runner.run_experiment_candidate(corpus_dir=corpus, output_dir=tmp_path / "fail", profile="identity")
+        runner.run_experiment_candidate(
+            corpus_dir=corpus, output_dir=tmp_path / "fail", profile="identity"
+        )
     assert not (tmp_path / "fail/candidate.json").exists()
     assert calls[1].max() == 120, "Inference must receive distorted input, never paired reference"
 
 
-@pytest.mark.parametrize("profile", ["lighting-docshadow", "lighting-docshadow-half", "lighting-direct-rgb"])
+@pytest.mark.parametrize(
+    "profile", ["lighting-docshadow", "lighting-docshadow-half", "lighting-direct-rgb"]
+)
 def test_missing_model_cannot_be_reported_as_success(corpus, tmp_path, monkeypatch, profile):
     monkeypatch.setattr(runner.docshadow, "is_available", lambda: False)
     with pytest.raises(RuntimeError, match="unavailable"):
-        runner.run_experiment_candidate(corpus_dir=corpus, output_dir=tmp_path / "missing", profile=profile)
+        runner.run_experiment_candidate(
+            corpus_dir=corpus, output_dir=tmp_path / "missing", profile=profile
+        )
     assert not (tmp_path / "missing").exists()
 
 
 def test_experiment_keeps_failed_candidate_separate_from_winner(corpus, tmp_path, monkeypatch):
     monkeypatch.setattr(runner.docshadow, "is_available", lambda: False)
-    path = runner.run_experiment(corpus_dir=corpus, output_dir=tmp_path / "run",
-                                 profiles=["identity", "lighting-docshadow"])
+    path = runner.run_experiment(
+        corpus_dir=corpus, output_dir=tmp_path / "run", profiles=["identity", "lighting-docshadow"]
+    )
     summary = json.loads(path.read_text())
     assert summary["metricWinner"] == "identity"
     assert "lighting-docshadow" in summary["failures"]
@@ -94,14 +120,38 @@ def test_invalid_experiment_is_rejected_before_writing(corpus, tmp_path, profile
 
 
 def test_cli_local_profiles_do_not_require_external_candidate(corpus, tmp_path):
-    assert cli.main(["experiment", "--input", str(corpus), "--output", str(tmp_path / "run"),
-                     "--profile", "identity"]) == 0
+    assert (
+        cli.main(
+            [
+                "experiment",
+                "--input",
+                str(corpus),
+                "--output",
+                str(tmp_path / "run"),
+                "--profile",
+                "identity",
+            ]
+        )
+        == 0
+    )
 
 
 def test_cli_failure_status_is_nonzero(corpus, tmp_path, monkeypatch):
     monkeypatch.setattr(runner.docshadow, "is_available", lambda: False)
-    assert cli.main(["experiment", "--input", str(corpus), "--output", str(tmp_path / "run"),
-                     "--profile", "lighting-docshadow"]) == 1
+    assert (
+        cli.main(
+            [
+                "experiment",
+                "--input",
+                str(corpus),
+                "--output",
+                str(tmp_path / "run"),
+                "--profile",
+                "lighting-docshadow",
+            ]
+        )
+        == 1
+    )
 
 
 def test_candidate_refuses_existing_directory(corpus, tmp_path):
@@ -109,7 +159,9 @@ def test_candidate_refuses_existing_directory(corpus, tmp_path):
     destination.mkdir()
     (destination / "keep.txt").write_text("previous experiment")
     with pytest.raises(ValueError, match="empty"):
-        runner.run_experiment_candidate(corpus_dir=corpus, output_dir=destination, profile="identity")
+        runner.run_experiment_candidate(
+            corpus_dir=corpus, output_dir=destination, profile="identity"
+        )
     assert (destination / "keep.txt").read_text() == "previous experiment"
 
 

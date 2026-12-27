@@ -13,7 +13,11 @@ import cv2
 import img2pdf
 import numpy as np
 
-from uniscan.core.boundary_review import assess_boundary_review
+from uniscan.core.boundary_review import (
+    CONTENT_OUTSIDE_BOUNDARY_REASON,
+    assess_boundary_review,
+    crop_excludes_content,
+)
 from uniscan.core.geometry import (
     BackwardMap,
     compose_backward_maps,
@@ -111,7 +115,10 @@ def _boundary_review_fields(
     *,
     options: PipelineOptions,
     detected: bool,
+    unsafe_crop: bool = False,
 ) -> dict[str, object]:
+    if unsafe_crop:
+        return {"needs_review": True, "review_reasons": (CONTENT_OUTSIDE_BOUNDARY_REASON,)}
     diagnostics = assess_boundary_review(
         image,
         detection_enabled=options.detect_document,
@@ -175,6 +182,25 @@ def _augment_overlay_contour(scan_output, raw_image: np.ndarray) -> np.ndarray |
         return None
 
 
+def _spread_behind_partial_crop(
+    source: np.ndarray, contour: np.ndarray
+) -> SpreadSplitResult | None:
+    """A strong spine can make one leaf look like the entire document."""
+    height, width = source.shape[:2]
+    if width < 1.3 * height:
+        return None
+    x, _, w, h = cv2.boundingRect(np.asarray(contour, np.float32))
+    if not (0.30 * width <= w <= 0.70 * width and h >= 0.65 * height):
+        return None
+    spread = split_spread_analyzed(source, min_confidence=0.75)
+    seam = spread.candidate
+    if seam is None or seam.edge_score < 0.65:
+        return None
+    if min(abs(seam.x - x), abs(seam.x - (x + w))) > 0.04 * width:
+        return None
+    return spread
+
+
 def _is_trusted_page_rectification(source: np.ndarray, scan_output) -> bool:
     """Reject internal tables and strips found during split-page rectification."""
     if not scan_output.detected or scan_output.warped is None or scan_output.contour is None:
@@ -197,6 +223,7 @@ def _is_trusted_page_rectification(source: np.ndarray, scan_output) -> bool:
         and top_position <= 0.12
         and bottom_position >= 0.95
         and 0.45 <= warped_aspect <= 1.25
+        and not crop_excludes_content(source, scan_output.contour)
     )
 
 
@@ -265,6 +292,8 @@ def process_loaded_items(
         _check_cancelled(cancel_cb)
 
         fallback_reason = None
+        unsafe_crop = False
+        source_spread = None
         if options.detect_document:
             scan_output = scan_with_document_detector(
                 image,
@@ -283,6 +312,26 @@ def process_loaded_items(
             contour = _augment_overlay_contour(scan_output, image)
             backend = scan_output.backend
             detected = scan_output.detected
+            # Only a geometric crop has a source-space boundary. An overlay
+            # estimated for a dewarping model need not describe its output.
+            if (
+                detected
+                and scan_output.contour is not None
+                and backend not in {DETECTOR_BACKEND_UVDOC, DETECTOR_BACKEND_PADDLEOCR_UVDOC}
+            ):
+                if options.two_page_mode and not pre_split_rotation:
+                    source_spread = _spread_behind_partial_crop(image, scan_output.contour)
+                if source_spread is not None:
+                    fallback_reason = "detected boundary covers only one side of the spread"
+                elif crop_excludes_content(image, scan_output.contour):
+                    unsafe_crop = True
+                    fallback_reason = CONTENT_OUTSIDE_BOUNDARY_REASON
+                if source_spread is not None or unsafe_crop:
+                    if options.strict_detect:
+                        raise RuntimeError(
+                            f"Document detection failed for {name}: {fallback_reason}"
+                        )
+                    warped, contour, detected = image, None, False
         else:
             warped = image
             contour = None
@@ -318,7 +367,15 @@ def process_loaded_items(
                 retry_height, retry_width = retry_warped.shape[:2]
                 retry_aspect = retry_width / max(1, retry_height)
                 retry_area_ratio = (retry_width * retry_height) / max(1, raw_width * raw_height)
-                if retry_output.detected and retry_aspect >= 1.3 and retry_area_ratio >= 0.30:
+                if (
+                    retry_output.detected
+                    and retry_aspect >= 1.3
+                    and retry_area_ratio >= 0.30
+                    and (
+                        retry_output.contour is None
+                        or not crop_excludes_content(oriented_raw, retry_output.contour)
+                    )
+                ):
                     oriented_warped = retry_warped
                     contour = retry_output.contour
                     backend = retry_output.backend
@@ -341,18 +398,28 @@ def process_loaded_items(
             warped_height, warped_width = oriented_warped.shape[:2]
             warped_aspect = warped_width / max(1, warped_height)
 
-        geometry_source, spread_geometry_map, geometry_was_resampled = _initial_geometry_map(
-            oriented_raw,
-            oriented_warped,
-            contour,
-            backend=backend,
-            detected=detected,
-        )
+        if options.detect_proposal_only:
+            # The editor owns the unmodified source. Its proposed corners do
+            # not describe a transform already applied to these pixels.
+            geometry_source, spread_geometry_map, geometry_was_resampled = oriented_raw, None, False
+        else:
+            geometry_source, spread_geometry_map, geometry_was_resampled = _initial_geometry_map(
+                oriented_raw,
+                oriented_warped,
+                contour,
+                backend=backend,
+                detected=detected,
+            )
         whole_geometry_map = spread_geometry_map
         spread_input = oriented_warped
         raw_split_input = oriented_raw
         embedded_landscape_crop = False
-        if options.two_page_mode and source_aspect < 1.3 and warped_aspect < 1.3:
+        if (
+            options.two_page_mode
+            and not unsafe_crop
+            and source_aspect < 1.3
+            and warped_aspect < 1.3
+        ):
             content_box, content_confidence, _content_reason = detect_content_box(oriented_warped)
             content_aspect = content_box.width / max(1, content_box.height)
             content_area_ratio = (content_box.width * content_box.height) / max(
@@ -380,7 +447,11 @@ def process_loaded_items(
                 embedded_landscape_crop = True
 
         if options.two_page_mode:
-            if source_aspect < 1.3 and not trusted_landscape_crop and not embedded_landscape_crop:
+            if source_spread is not None:
+                spread = source_spread
+            elif unsafe_crop:
+                spread = SpreadSplitResult((oriented_raw,), None, CONTENT_OUTSIDE_BOUNDARY_REASON)
+            elif source_aspect < 1.3 and not trusted_landscape_crop and not embedded_landscape_crop:
                 spread = SpreadSplitResult(
                     (oriented_warped,),
                     None,
@@ -481,6 +552,7 @@ def process_loaded_items(
                                 warped_half,
                                 options=options,
                                 detected=half_detected,
+                                unsafe_crop=unsafe_crop,
                             ),
                         )
                     )
@@ -505,6 +577,7 @@ def process_loaded_items(
                             oriented_warped,
                             options=options,
                             detected=detected,
+                            unsafe_crop=unsafe_crop,
                         ),
                     )
                 )
@@ -528,6 +601,7 @@ def process_loaded_items(
                         oriented_warped,
                         options=options,
                         detected=detected,
+                        unsafe_crop=unsafe_crop,
                     ),
                 )
             )

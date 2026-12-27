@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 from pathlib import Path
 
@@ -21,14 +22,60 @@ from scripts.audit_portable_contents import (
     ROBOTO_NOTICE_PATH,
     MODEL_NOTICE_PATHS,
     RUNTIME_NOTICE_MARKERS,
+    _approved_model_assets,
     audit_portable_contents,
 )
 from scripts.verify_release_version import source_version, verify_release_metadata
 
 
+def test_shared_wheel_file_requires_matching_record_from_every_owner(tmp_path, monkeypatch):
+    from scripts import collect_third_party_licenses as inventory
+
+    source = tmp_path / "__init__.py"
+    source.write_bytes(b"# shared namespace\n")
+    digest = (
+        base64.urlsafe_b64encode(hashlib.sha256(source.read_bytes()).digest()).decode().rstrip("=")
+    )
+    records = {"pyside6": digest, "pyside6-essentials": digest}
+    monkeypatch.setattr(
+        inventory, "_installed_file_owners", lambda: {inventory._normalized_path(source): records}
+    )
+    entry = FrozenEntry("PySide6/__init__.py", source, "PYMODULE")
+    assigned = inventory._assign_frozen_owners([entry])
+    scoped = {key: (None, frozenset({"runtime"})) for key in records}
+    assert inventory._audit_frozen_distributions(assigned, scoped) == set(records)
+    source.write_bytes(b"# unexpected contents\n")
+    with pytest.raises(RuntimeError, match="Ambiguous"):
+        inventory._assign_frozen_owners([entry])
+
+
 def test_project_uses_one_release_version_source() -> None:
-    assert source_version() == "0.1.0"
+    from uniscan import __version__
+
+    assert source_version() == __version__
     assert verify_release_metadata() == source_version()
+
+
+def test_portable_verifies_the_same_model_set_that_it_licenses():
+    assert _approved_model_assets().keys() == MODEL_ASSET_DESTINATIONS
+
+
+def test_frozen_inventory_accepts_pyinstaller_runtime_but_rejects_build_modules(tmp_path):
+    from scripts.collect_third_party_licenses import _audit_frozen_distributions
+
+    scoped = {"pyinstaller": (None, frozenset({"build"}))}
+    runtime = FrozenEntry(
+        "_pyi_rth_utils.qt", tmp_path / "_pyi_rth_utils/qt.py", "PYMODULE", "pyinstaller"
+    )
+    hook = FrozenEntry(
+        "pyi_rth_pyside6", tmp_path / "rthooks/pyi_rth_pyside6.py", "PYSOURCE", "pyinstaller"
+    )
+    assert _audit_frozen_distributions([runtime, hook], scoped) == {"pyinstaller"}
+    build = FrozenEntry(
+        "PyInstaller.building.build_main", tmp_path / "build_main.py", "PYMODULE", "pyinstaller"
+    )
+    with pytest.raises(RuntimeError, match="build-only.*pyinstaller"):
+        _audit_frozen_distributions([runtime, build], scoped)
 
 
 def test_release_tag_must_match_source_version() -> None:
@@ -43,13 +90,14 @@ def test_release_tag_must_be_annotated(monkeypatch) -> None:
     )
 
     with pytest.raises(RuntimeError, match="must be annotated"):
-        verify_release_metadata("v0.1.0")
+        verify_release_metadata(f"v{source_version()}")
 
 
 def test_release_tag_must_dereference_to_build_head(monkeypatch) -> None:
+    tag = f"v{source_version()}"
     responses = {
-        ("cat-file", "-t", "refs/tags/v0.1.0"): "tag",
-        ("rev-parse", "refs/tags/v0.1.0^{commit}"): "tagged-commit",
+        ("cat-file", "-t", f"refs/tags/{tag}"): "tag",
+        ("rev-parse", f"refs/tags/{tag}^{{commit}}"): "tagged-commit",
         ("rev-parse", "HEAD"): "different-head",
     }
     monkeypatch.setattr(
@@ -58,7 +106,7 @@ def test_release_tag_must_dereference_to_build_head(monkeypatch) -> None:
     )
 
     with pytest.raises(RuntimeError, match="build is using HEAD"):
-        verify_release_metadata("v0.1.0")
+        verify_release_metadata(tag)
 
 
 def test_license_inventory_contains_runtime_dependencies(tmp_path: Path) -> None:

@@ -11,7 +11,7 @@ import pytest
 
 from uniscan.cli import main
 from uniscan.core.scanner_adapter import DETECTOR_BACKEND_CV_HYBRID, ScanOutput
-from uniscan.io import imread_unicode
+from uniscan.io import imread_unicode, imwrite_unicode
 from uniscan.tools.batch_pipeline import resolve_input_paths, run_batch_pipeline
 
 
@@ -342,28 +342,28 @@ def test_batch_report_flags_page8_like_suspicious_boundary(tmp_path, monkeypatch
 
 
 def test_document_mode_preserves_color_and_grayscale_is_explicit(tmp_path) -> None:
-    source = tmp_path / "color.png"
+    source = tmp_path / "цвет.png"
     image = np.zeros((80, 120, 3), dtype=np.uint8)
     image[:, :] = (20, 90, 180)
-    assert cv2.imwrite(str(source), image)
+    assert imwrite_unicode(source, image)
 
     color_result = run_batch_pipeline(
         inputs=[source],
         output_pdf=tmp_path / "color.pdf",
-        images_dir=tmp_path / "color-pages",
+        images_dir=tmp_path / "цветные",
         detect_document=False,
         lens_mode="document",
     )
     gray_result = run_batch_pipeline(
         inputs=[source],
         output_pdf=tmp_path / "gray.pdf",
-        images_dir=tmp_path / "gray-pages",
+        images_dir=tmp_path / "серые",
         detect_document=False,
         lens_mode="grayscale",
     )
 
-    color = cv2.imread(str(color_result.image_outputs[0]), cv2.IMREAD_UNCHANGED)
-    gray = cv2.imread(str(gray_result.image_outputs[0]), cv2.IMREAD_UNCHANGED)
+    color = imread_unicode(color_result.image_outputs[0], preserve_channels=True)
+    gray = imread_unicode(gray_result.image_outputs[0], preserve_channels=True)
     assert color is not None and color.ndim == 3
     assert not np.array_equal(color[:, :, 0], color[:, :, 2])
     assert gray is not None and gray.ndim == 2

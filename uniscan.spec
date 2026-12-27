@@ -1,7 +1,18 @@
 # PyInstaller build definition for the portable Windows distribution.
 
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
+# Native dependency discovery must use this interpreter and Windows. Inheriting a
+# developer's PATH can bundle a foreign ICU or MSVC DLL that Qt cannot load.
+windows = Path(os.environ["SystemRoot"])
+os.environ["PATH"] = os.pathsep.join(
+    str(path) for path in (Path(sys.executable).parent, Path(sys.base_prefix), windows / "System32", windows)
+)
 
 datas = collect_data_files(
     "tkinterdnd2",
@@ -58,6 +69,15 @@ a.binaries = [
 ]
 pyz = PYZ(a.pure)
 
+# Use the Qt mark in Explorer too. Render it away from the build process so
+# the bundler does not retain a running Qt application or its loaded DLLs.
+icon_path = Path(workpath) / "scanner.png"
+subprocess.run(
+    [sys.executable, "scripts/render_windows_icon.py", str(icon_path)],
+    check=True,
+    env={**os.environ, "PYTHONPATH": str(Path("src").resolve()), "QT_QPA_PLATFORM": "offscreen"},
+)
+
 exe = EXE(
     pyz,
     a.scripts,
@@ -69,6 +89,8 @@ exe = EXE(
     strip=False,
     upx=False,
     console=True,
+    hide_console="hide-early",
+    icon=str(icon_path),
     disable_windowed_traceback=False,
 )
 
