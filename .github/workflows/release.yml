@@ -68,4 +68,4 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           $Assets = Get-ChildItem artifacts\*.zip, artifacts\*.sha256 | ForEach-Object FullName
-          gh release create "$env:RELEASE_TAG" @Assets --verify-tag --generate-notes --draft --prerelease
+          gh release create "$env:RELEASE_TAG" @Assets --repo "$env:GITHUB_REPOSITORY" --verify-tag --generate-notes --draft --prerelease
