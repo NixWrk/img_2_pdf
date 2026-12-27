@@ -1,5 +1,11 @@
 # UniScan
 
+[Download Book edition v0.2.3 for Windows x64](https://github.com/NixWrk/img_2_pdf/releases/download/v0.2.3/uniscan-0.2.3-windows-x64.zip) · [SHA-256](https://github.com/NixWrk/img_2_pdf/releases/download/v0.2.3/uniscan-0.2.3-windows-x64.zip.sha256) · [Release notes](https://github.com/NixWrk/img_2_pdf/releases/tag/v0.2.3)
+
+**Unsigned prerelease for testing.** Windows SmartScreen may show a warning.
+Extract the entire ZIP into a new folder and run `uniscan.exe` to open the Qt workspace.
+Clean-PC and physical camera checks are pending.
+
 Turn photographs, book spreads and existing scans into a document you can read, share or print.
 UniScan processes pages locally, keeps the source images and lets you correct individual pages.
 Export a raster PDF or a folder of page images. An imported PDF's text layer, links and
