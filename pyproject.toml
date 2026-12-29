@@ -49,7 +49,8 @@ release = [
   "pillow==12.3.0",
   "pikepdf==10.10.0",
   "numpy==2.4.6",
-  "setuptools>=77",
+  # Older preinstalled versions can omit the license expression used by the audit.
+  "setuptools==83.0.0",
 ]
 office-lens = [
   "onnxruntime>=1.18",
