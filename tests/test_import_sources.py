@@ -17,13 +17,15 @@ def test_normalize_path_strings_deduplicates(tmp_path) -> None:
     assert normalize_path_strings([str(path), str(path)]) == [path]
 
 
-def test_paths_from_tk_drop_uses_tk_splitter() -> None:
-    raw = r"{C:\My Files\a.png} C:\b.png"
-    paths = paths_from_tk_drop(
-        raw,
-        lambda _raw: (r"C:\My Files\a.png", r"C:\b.png"),
-    )
-    assert [path.name for path in paths] == ["a.png", "b.png"]
+def test_paths_from_tk_drop_uses_tk_splitter(tmp_path) -> None:
+    first, second = tmp_path / "My Files" / "a.png", tmp_path / "b.png"
+    raw = f"{{{first}}} {{{second}}}"
+
+    def splitlist(payload):
+        assert payload == raw
+        return str(first), str(second)
+
+    assert paths_from_tk_drop(raw, splitlist) == [first, second]
 
 
 def test_clipboard_adapters() -> None:

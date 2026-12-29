@@ -56,8 +56,13 @@ LICENSE_OVERRIDES = {
 # Distributions that ship no license file of their own. The upstream text is
 # vendored so the redistribution inventory stays complete and fail-closed.
 VENDORED_LICENSE_NOTICES = {
-    "flatbuffers": "FlatBuffers-Apache-2.0.txt",
+    "flatbuffers": ("FlatBuffers-Apache-2.0.txt",),
 }
+# The pinned manylinux wheels omit notices. Windows wheels include a
+# commercial notice, which we keep alongside the three open source texts.
+# https://github.com/qtproject/pyside-pyside-setup/tree/v6.11.2/LICENSES
+QT_DISTRIBUTIONS = {"pyside6", "pyside6-essentials", "pyside6-addons", "shiboken6"}
+QT_NOTICES = ("LGPL-3.0-only.txt", "GPL-2.0-only.txt", "GPL-3.0-only.txt")
 
 RUNTIME_NOTICE_FILENAMES = {
     "python": "PYTHON-PSF-LICENSE.txt",
@@ -583,15 +588,19 @@ def collect_licenses(
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, destination)
             copied.append(destination.relative_to(output_dir).as_posix())
-        if not copied:
-            vendored_name = VENDORED_LICENSE_NOTICES.get(key)
-            vendored_source = ROOT / "licenses" / vendored_name if vendored_name else None
-            if vendored_source is None or not vendored_source.is_file():
-                raise RuntimeError(f"No license/notice file found for {name} {version}")
+        notices = VENDORED_LICENSE_NOTICES.get(key, ()) if not copied else ()
+        if key in QT_DISTRIBUTIONS and version == "6.11.2":
+            notices = QT_NOTICES
+        for notice in notices:
+            vendored_source = ROOT / "licenses" / notice
+            if not vendored_source.is_file():
+                raise RuntimeError(f"Missing notice for {name} {version}: {notice}")
             destination = output_dir / key / vendored_source.name
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(vendored_source, destination)
             copied.append(destination.relative_to(output_dir).as_posix())
+        if not copied:
+            raise RuntimeError(f"No license/notice file found for {name} {version}")
 
         if frozen_distributions is None:
             payload_scope = ",".join(sorted(scopes))

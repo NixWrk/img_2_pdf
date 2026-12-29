@@ -1090,11 +1090,16 @@ class UniScanWindow(QMainWindow):
         # Reserve enough of the first row for a recognisable, middle-elided filename.
         tools = (self.rail_toggle, self.compare, self.view_mode, self.fit_button, self.correct_page)
         spacing = self.preview_bar.spacing()
-        required = 26 + spacing + self.page_title.fontMetrics().horizontalAdvance("Page 1 …024.png")
+        # QFontMetrics balances middle elision by character count. Leave room
+        # for the page number and a useful filename suffix with wide fonts.
+        required = (
+            26 + spacing + self.page_title.fontMetrics().horizontalAdvance("Page 123 · …-024.png")
+        )
         required += sum(item.sizeHint().width() + spacing for item in tools if not item.isHidden())
-        self.style_label.setVisible(self.width() >= _COMPACT_WORKSPACE_WIDTH)
-        wrap = required + self.style_tools.sizeHint().width() > self.width()
-        self.style_label.setVisible(wrap or self.width() >= _COMPACT_WORKSPACE_WIDTH)
+        wrap = (
+            self.width() < _COMPACT_WORKSPACE_WIDTH
+            or required + self.style_tools.sizeHint().width() > self.width()
+        )
         if wrap and self.preview_bar.indexOf(self.style_tools) >= 0:
             self.preview_layout.addWidget(self.style_tools, alignment=Qt.AlignmentFlag.AlignLeft)
         elif not wrap and self.preview_bar.indexOf(self.style_tools) < 0:
@@ -1792,7 +1797,10 @@ class UniScanWindow(QMainWindow):
         entry = self._entry()
         restorable = self._restorable_entry() is not None
         self.restore_spread_action.setEnabled(restorable)
-        self.restore_spread.setVisible(restorable)
+        if self.restore_spread.isHidden() == restorable:
+            self.restore_spread.setVisible(restorable)
+            if not self.style_tools.isHidden():
+                self._layout_style_tools()
         failed = bool(entry and entry.entry_id in self.controller.errors)
         pending = bool(entry and entry.entry_id in self.controller.drafts)
         review = bool(entry and self.active_stage == "result" and needs_attention(entry))

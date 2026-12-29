@@ -121,6 +121,12 @@ def test_license_inventory_contains_runtime_dependencies(tmp_path: Path) -> None
     assert "license family does not affect" in index
     img2pdf_line = next(line for line in index.splitlines() if line.startswith("img2pdf "))
     assert img2pdf_line.endswith(" - lgpl-3.0-or-later")
+    for package in ("pyside6", "pyside6-addons", "pyside6-essentials", "shiboken6"):
+        if f"{package} 6.11.2 " in index:
+            for name in ("LGPL-3.0-only.txt", "GPL-2.0-only.txt", "GPL-3.0-only.txt"):
+                assert (output / package / name).read_bytes() == (
+                    Path(__file__).parents[1] / "licenses" / name
+                ).read_bytes()
     assert not (output / "RUNTIME").exists()
 
 

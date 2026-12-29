@@ -42,14 +42,13 @@ def quiet_tk(monkeypatch, pytestconfig):
                     break
                 except tk.TclError as exc:
                     message = str(exc)
-                    if (
-                        attempt == 2
-                        or not isinstance(window, tk.Tk)
-                        or not message.startswith(
+                    startup_failure = message == 'invalid command name "tcl_findLibrary"' or (
+                        message.startswith(
                             ("Can't find a usable init.tcl", "Can't find a usable tk.tcl")
                         )
-                        or "couldn't read file" not in message
-                    ):
+                        and "couldn't read file" in message
+                    )
+                    if attempt == 2 or not isinstance(window, tk.Tk) or not startup_failure:
                         raise
                     gc.collect()
                     time.sleep(0.2)

@@ -347,6 +347,8 @@ def test_small_correction_keeps_stage_and_page_list_reachable(make_window):
     window.pages.setCurrentRow(0)
     window.resize(800, 600)
     QApplication.processEvents()
+    assert window.preview_bar.indexOf(window.style_tools) == -1
+    assert window.style_tools.isVisible()
     assert window.page_title.text().startswith("Page 1")
     assert "…" in window.page_title.text() and window.page_title.text().endswith("024.png")
     assert filename in window.page_title.toolTip()

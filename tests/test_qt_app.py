@@ -671,6 +671,14 @@ def test_spread_ratio_survives_page_switch_and_explicit_discard_resets_control_a
 
 
 def test_preview_refresh_keeps_zoom_and_page_switch_restores_view(make_window):
+    def source_center(state):
+        # A status row can resize the viewport by a few logical pixels.
+        # The same image point must remain centred at the same zoom.
+        return tuple(
+            (extent / 2 - offset) / state["scale"]
+            for extent, offset in zip(state["viewport_size"], state["origin"], strict=True)
+        )
+
     window, controller, ids = make_window(2)
     select_page(window, ids[0])
     select_stage(window, "Boundaries", preview=True)
@@ -683,13 +691,13 @@ def test_preview_refresh_keeps_zoom_and_page_switch_restores_view(make_window):
     finish_processing(window, controller)
     wait_until(lambda: not window.preview_note.text(), window=window)
     assert window.before.zoom_factor == 2
-    assert window.before.view_state()["origin"] == pytest.approx(saved["origin"])
+    assert source_center(window.before.view_state()) == pytest.approx(source_center(saved))
     select_page(window, ids[1])
     wait_until(lambda: not window.preview_note.text(), window=window)
     select_page(window, ids[0])
     wait_until(lambda: not window.preview_note.text(), window=window)
     assert window.before.zoom_factor == 2
-    assert window.before.view_state()["origin"] == pytest.approx(saved["origin"])
+    assert source_center(window.before.view_state()) == pytest.approx(source_center(saved))
 
 
 def test_multiselect_process_and_explicit_batch_source(make_window, monkeypatch):
