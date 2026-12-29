@@ -4,6 +4,10 @@ All notable changes to UniScan are documented here. The project follows Semantic
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-30
+
+Unsigned Windows x64 prerelease for testing.
+
 ### Added
 
 - Restore a full original spread after splitting, including after reopening the session.

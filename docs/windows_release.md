@@ -29,9 +29,9 @@ are not redistributed. The ZIP also carries the UniScan license, a portable-spec
 changelog, required dependency and bundled-runtime notices, and Windows/manual-smoke documentation.
 
 A Git tag must exactly equal `v<source-version>`, and the matching changelog section must be cut
-before CI accepts it. A tag creates a **draft prerelease**, not a public release. Signing, clean
-machine/manual-camera evidence, checksum verification, and artifact review must be completed before
-a maintainer publishes that draft.
+before CI accepts it. A tag creates a **draft prerelease**. The maintainer can publish an
+explicitly unsigned test prerelease after reviewing the artifact and checksum. The release
+notes must identify the unsigned build and any outstanding manual checks.
 
 ## Install and run on a clean machine
 
@@ -40,9 +40,8 @@ a maintainer publishes that draft.
 3. Run `uniscan\uniscan.exe doctor`.
 4. Run `uniscan\uniscan.exe` for the GUI or use `uniscan\uniscan.exe convert ...` for CLI work.
 
-Windows may show a SmartScreen warning because a locally built preview artifact is unsigned. Treat
-it as internal until every gate in the release checklist is complete. CI deliberately cannot
-publish a tagged build automatically.
+Windows may show a SmartScreen warning for unsigned test builds. Publishing the draft
+requires a separate decision after CI finishes.
 
 ## Uninstall
 
@@ -51,8 +50,8 @@ as well, delete `%LOCALAPPDATA%\UniScan`. No other system state is installed.
 
 ## Signing decision
 
-Internal/test artifacts may remain unsigned. Authenticode signing is required before public
-distribution because an unsigned camera application produces avoidable SmartScreen friction and
-offers no publisher identity. Obtain an organization-backed code-signing certificate, protect the
+The 0.3.0 Windows prerelease is unsigned. For a stable release, complete clean-machine
+and physical camera checks and sign the executable with Authenticode.
+Obtain an organization-backed code-signing certificate, protect the
 key in an approved CI signing service, sign `uniscan.exe`, and verify its chain and timestamp before
 publishing the release draft. The release job must not receive an exportable private key.

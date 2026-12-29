@@ -1,5 +1,10 @@
 # UniScan
 
+[Download UniScan 0.3.0 for Windows x64](https://github.com/NixWrk/img_2_pdf/releases/download/v0.3.0/uniscan-0.3.0-windows-x64.zip) · [SHA-256](https://github.com/NixWrk/img_2_pdf/releases/download/v0.3.0/uniscan-0.3.0-windows-x64.zip.sha256) · [Release notes](https://github.com/NixWrk/img_2_pdf/releases/tag/v0.3.0)
+
+**Unsigned prerelease for testing.** Windows SmartScreen may show a warning.
+Keep the originals and review fine text and handwriting before exporting.
+
 UniScan Book edition turns photos, scans and PDFs into a book with consistent margins.
 It separates clear spreads, aligns similar pages and lightens shadows near the binding.
 Processing runs locally. Compare flagged pages with their originals before exporting a PDF or PNGs.
@@ -10,15 +15,12 @@ In this example, the pencil notes, red underline and library stamp remain visibl
 
 ## Start UniScan
 
-**Current development version (0.3.0).** On Windows, install Python 3.11 or later and
-open `run_uniscan.cmd` from this checkout. See [running from source](#run-book-edition-from-source)
-for other platforms. **File → About UniScan…** identifies the Qt Book edition, version and path.
+**Windows portable.** Extract the entire 0.3.0 ZIP into a new folder. Open
+`uniscan\uniscan.exe`. Python, Qt, UVDoc and DocShadow are included.
+**File → About UniScan…** shows the Qt Book edition, version and path.
 If a shortcut opens an earlier interface, check which copy it targets.
 
-**Earlier Windows x64 prerelease.** The [unsigned v0.2.3 ZIP](https://github.com/NixWrk/img_2_pdf/releases/tag/v0.2.3)
-predates spread recovery, the review dialog and new export safeguards. If using that build,
-extract the entire archive and run `uniscan.exe`. Save to a **separate output folder** with
-an explicit `.pdf` extension. Windows SmartScreen may show a warning.
+For a development checkout or another platform, see [running from source](#run-book-edition-from-source).
 
 ![Book edition start screen with Add files, Add book, Add folder and Camera](docs/images/book-start.png)
 
