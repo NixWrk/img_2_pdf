@@ -38,9 +38,11 @@ jobs:
       - name: Check formatting
         run: python -m ruff format --check .
 
-      - name: Install virtual display
+      - name: Install virtual display and Qt runtime libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install --yes xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes xvfb libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0
 
       - name: Test with coverage (Linux)
         if: runner.os == 'Linux'
