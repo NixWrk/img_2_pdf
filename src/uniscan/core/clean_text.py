@@ -123,6 +123,25 @@ def _estimate(
     return paper, _tone_curve(grain, ink, book=book), weights
 
 
+def _keep_faint_lines(gray: np.ndarray, toned: np.ndarray) -> np.ndarray:
+    """Keep faint continuous strokes that resemble grain in a single pixel.
+
+    Compare local paper to a short line through the original pixel. Demand
+    dark support along that line before limiting the tone curve. Never add
+    ink outside the measured stroke, or boost a deep shadow.
+    """
+    paper = cv2.blur(gray, (15, 15))
+    depth = cv2.subtract(paper, gray)
+    diagonal = np.eye(7, dtype=np.float32) / 7
+    line = cv2.min(cv2.blur(gray, (7, 1)), cv2.blur(gray, (1, 7)))
+    for kernel in (diagonal, np.fliplr(diagonal)):
+        line = cv2.min(line, cv2.filter2D(gray, -1, kernel))
+    coherent = cv2.subtract(paper, line)
+    keep = cv2.min(depth, cv2.add(coherent, 3))
+    keep[(coherent < 6) | (paper < 110) | (coherent > 35)] = 0
+    return cv2.min(toned, cv2.bitwise_not(keep))
+
+
 def clean_text(image: np.ndarray, *, book: bool = False) -> np.ndarray:
     """Even out paper and strengthen print on an 8-bit grayscale or BGR scan."""
     if (
@@ -136,18 +155,24 @@ def clean_text(image: np.ndarray, *, book: bool = False) -> np.ndarray:
         return image
     paper, curve, weights = estimate
     if weights is None:
-        return curve[paper, image]
+        toned = curve[paper, image]
+        return _keep_faint_lines(image, toned) if book else toned
 
     # Blend back the original marker colour as it departs from the paper tint.
     # Process strips to bound the extra float buffers even on high-DPI pages.
     result = np.empty_like(image)
     height, width = image.shape[:2]
     rows = max(1, 512_000 // width)
+    protected = None
+    if book:
+        luminance = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        protected = _keep_faint_lines(luminance, curve[paper, luminance])
     for start in range(0, height, rows):
         band = slice(start, start + rows)
         original = image[band]
         gray, cr, cb = cv2.split(cv2.cvtColor(original, cv2.COLOR_BGR2YCrCb))
-        clean = cv2.cvtColor(curve[paper[band], gray], cv2.COLOR_GRAY2BGR)
+        tone = protected[band] if protected is not None else curve[paper[band], gray]
+        clean = cv2.cvtColor(tone, cv2.COLOR_GRAY2BGR)
         keep = cv2.max(cv2.LUT(cr, weights[0]), cv2.LUT(cb, weights[1]))
         result[band] = cv2.blendLinear(original, clean, keep, 1 - keep)
     return result

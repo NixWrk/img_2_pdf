@@ -16,6 +16,7 @@ import queue
 import tempfile
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, replace
 from datetime import datetime
 from pathlib import Path
@@ -32,6 +33,7 @@ from uniscan.application.stage_workflow import (
     stage_preview_requests,
 )
 from uniscan.core.boundary_review import crop_excludes_content
+from uniscan.core.book_layout import BookLayoutBatch, before_layout, place_leaf
 from uniscan.core.layout import PAGE_LAYOUT_A5, PAGE_LAYOUT_NONE
 from uniscan.core.pipeline import PipelineOptions, process_loaded_items
 from uniscan.core.processing import PageProcessingRequest, process_document_page
@@ -45,6 +47,12 @@ from uniscan.export.exporters import (
     _output_export_lock_path,
     _pdf_export_lock,
     _replace_directory_atomically,
+)
+from uniscan.export.safety import (
+    PdfTarget,
+    protect_originals,
+    register_import_sources,
+    require_pdf_path,
 )
 from uniscan.io.loaders import (
     imread_unicode,
@@ -60,6 +68,7 @@ from uniscan.session import (
     load_or_create_session,
 )
 from uniscan.session.autosave import document_directory, prepare_document_open, read_document_index
+from uniscan.session.spread_source import SpreadSource
 from uniscan.session.processing_transaction import (
     finish_processing,
     prepare_processing,
@@ -124,12 +133,26 @@ class _Retake:
 @dataclass(frozen=True)
 class _Split:
     snapshot: _Snapshot
-    left: Path
-    right: Path
+    left: CaptureEntry
+    right: CaptureEntry
     request: PageProcessingRequest
-    raw_backup: Path
-    original_backup: Path
-    current_backup: Path
+
+
+def _link_spread(
+    identity: str,
+    name: str,
+    raw: Path,
+    left: CaptureEntry,
+    right: CaptureEntry,
+    parents: tuple[SpreadSource, ...] = (),
+) -> None:
+    """Seal both halves against the *input* frame before publishing any page."""
+    digest = left.store.image_digest
+    children = tuple(sorted((e.entry_id, digest(e.raw_path)) for e in (left, right)))
+    source = SpreadSource(identity, name, digest(raw, verify_png=True), children)
+    if parents and dict(parents[0].children).get(identity) != source.digest:
+        raise ValueError("The split source has changed")
+    left.spread_sources = right.spread_sources = (source, *parents)
 
 
 @dataclass
@@ -1112,7 +1135,12 @@ class ApplicationController:
                 self.pending_splits.pop(entry_id, None)
                 self._versions[entry_id] = self._versions.get(entry_id, 0) + 1
                 self._generation += 1
-                self._persist(drafts_first=True)
+                # The last surviving leaf may be retaken. A failed checkpoint
+                # must still be able to reference every archived ancestor.
+                with self.session.edit_reading_order(
+                    retain=(parent.entry_id for parent in backup.spread_sources)
+                ):
+                    self._persist(drafts_first=True)
             except Exception:
                 self.session.store.replace_page_set(
                     entry_id,
@@ -1167,87 +1195,162 @@ class ApplicationController:
         )
         store = self.session.store
         raw_path = entry.raw_path
+        name, parents = entry.name, entry.spread_sources
 
         def worker(job, progress):
             root = Path(job.directory.name)
             source = root / "source.png"
             store.snapshot_image(snapshot.source_path, source)
-            raw_backup, current_backup = root / "raw.png", root / "current.png"
-            store.snapshot_image(raw_path, raw_backup)
-            store.snapshot_image(snapshot.current_path, current_backup)
+            raw = store.snapshot_image(raw_path, root / "raw.png")
             before = stage_preview_requests(request, "spread").input
             before = replace(before, cancel_cb=job.cancel.is_set, stage_cache=self.processing_cache)
             image = process_document_page(_read(source), before).image
             if image.shape[1] < 2:
                 raise ValueError("Page must have at least two columns to split")
             column = max(1, min(image.shape[1] - 1, round(image.shape[1] * ratio)))
-            left, right = root / "left.png", root / "right.png"
-            _write(left, image[:, :column].copy())
-            _write(right, image[:, column:].copy())
+
+            def half(side, pixels):
+                if job.cancel.is_set():
+                    raise RuntimeError("Split cancelled")
+                return CaptureEntry.from_raw_and_warped(
+                    name=f"{name} [{side}]",
+                    raw_image=pixels,
+                    warped_image=pixels,
+                    contour=None,
+                    backend=None,
+                    crop_state="applied",
+                    store=store,
+                    staging_root=root,
+                )
+
+            left = half("L", image[:, :column])
+            right = half("R", image[:, column:])
+            _link_spread(entry_id, name, raw, left, right, parents)
             progress("Split prepared; awaiting document commit")
-            return _Split(
-                snapshot,
-                left,
-                right,
-                self._without_source_geometry(request),
-                raw_backup,
-                source,
-                current_backup,
-            )
+            return _Split(snapshot, left, right, self._without_source_geometry(request))
 
         return self._submit("split", worker, snapshots=(snapshot,))
 
-    def _publish_split(self, split: _Split) -> tuple[str, ...]:
+    @contextmanager
+    def _replace_spread_rows(self, removed, added):
+        """Keep both checkpoints and the previous rows usable until the journal commits."""
+        old_ids = tuple(e.entry_id for e in removed)
+        store = self.session.store
+        directory = self.autosave_path.parent
+        if not self.drafts_path.exists():
+            self._persist()  # First edit of a standalone pre-controller session.
+        selection = self.selected_ids[:]
+        drafts, errors = self.drafts.copy(), self.errors.copy()
+        splits, versions = self.pending_splits.copy(), self._versions.copy()
+        with self.session.edit_reading_order(retain=old_ids):
+            try:
+                prepare_processing(directory, store, old_ids)
+                yield
+                after = old_ids[0]
+                for page in added:
+                    if not self.session.insert_entry_after(after, page):
+                        raise RuntimeError("Cannot insert spread page")
+                    after = page.entry_id
+                for identity in old_ids:
+                    self.session.remove_entry(identity)
+                    self.drafts.pop(identity, None)
+                    self.errors.pop(identity, None)
+                    self.pending_splits.pop(identity, None)
+                    self._versions[identity] = self._versions.get(identity, 0) + 1
+                selected = set(selection)
+                if selected.intersection(old_ids):
+                    selected.update(e.entry_id for e in added)
+                self.selected_ids = list(self.workspace.targets(selected))
+                self._persist(drafts_first=True)
+                finish_processing(directory, store, old_ids)
+            except Exception:
+                self.selected_ids = selection
+                self.drafts, self.errors = drafts, errors
+                self.pending_splits, self._versions = splits, versions
+                try:
+                    recover_processing(directory, store)
+                except Exception:
+                    self._batch_recovery_failed = True
+                    self.close()
+                    raise
+                raise
+        for identity in old_ids:
+            self._edit_history.pop(identity, None)
+            self._source_identities.pop(identity, None)
+        self._generation += 1
+
+    def _publish_split(self, split: _Split, job_dir: Path) -> tuple[str, ...]:
         if not self._fresh(split.snapshot):
             return ()
         source = self.entry(split.snapshot.entry_id)
-        original_selection = self.selected_ids[:]
-        drafts, errors, versions = self.drafts.copy(), self.errors.copy(), self._versions.copy()
-        splits = self.pending_splits.copy()
+        store = self.session.store
+        children = (split.left, split.right)
+        spread = split.left.spread_sources[0]
+        store.check_raw(source.entry_id, spread.digest)
+        adopted = []
         try:
-            left = CaptureEntry.from_image(
-                name=f"{source.name} [L]", image=_read(split.left), store=self.session.store
-            )
-            right = CaptureEntry.from_image(
-                name=f"{source.name} [R]", image=_read(split.right), store=self.session.store
-            )
-            for child in (left, right):
-                child.crop_state = "applied"
-                self.drafts[child.entry_id] = ProcessingRecipe.from_request(
-                    split.request
-                ).to_request()
-                self._versions[child.entry_id] = 1
-            with self.session.edit_reading_order():
-                if not self.session.insert_entry_after(source.entry_id, left):
-                    raise RuntimeError("Split source disappeared")
-                if not self.session.insert_entry_after(left.entry_id, right):
-                    raise RuntimeError("Cannot insert second split page")
-                self.session.remove_entry(source.entry_id)
-                self.drafts.pop(source.entry_id, None)
-                self.errors.pop(source.entry_id, None)
-                self.pending_splits.pop(source.entry_id, None)
-                if source.entry_id in self.selected_ids:
-                    index = self.selected_ids.index(source.entry_id)
-                    self.selected_ids[index : index + 1] = [left.entry_id, right.entry_id]
-                # Persist drafts before the manifest can prune the source.
-                self._persist(drafts_first=True)
-            self._edit_history.pop(source.entry_id, None)
-            self._generation += 1
-            return left.entry_id, right.entry_id
+            with self._replace_spread_rows((source,), children):
+                for child in children:
+                    child.paths = store.adopt_page(job_dir, child.entry_id)
+                    adopted.append(child.entry_id)
+                    store.check_raw(child.entry_id, dict(spread.children)[child.entry_id])
+                    self.drafts[child.entry_id] = ProcessingRecipe.from_request(
+                        split.request
+                    ).to_request()
+                    self._versions[child.entry_id] = 1
         except Exception:
-            if not source.original_path.exists():
-                source.paths = self.session.store.add_page(
-                    source.entry_id, _read(split.raw_backup), _read(split.original_backup)
-                )
-                source.paths = self.session.store.replace_page_set(
-                    source.entry_id,
-                    current_image=_read(split.current_backup),
-                )
-            self.selected_ids = original_selection
-            self.drafts, self.errors, self._versions = drafts, errors, versions
-            self.pending_splits = splits
-            self._persist(drafts_first=True)
+            if not self._batch_recovery_failed:
+                for identity in adopted:
+                    store.remove_page(identity)
+                    self._source_identities.pop(identity, None)
             raise
+        return tuple(adopted)
+
+    def can_restore_spread(self, entry_id: str) -> bool:
+        """Whether the idle document has a restorable split for this live page."""
+        self._check_owner()
+        if self._closed or self._closing or self.busy:
+            return False
+        try:
+            entry = self.entry(entry_id)
+            siblings = self.session.spread_siblings(entry)
+            if not siblings or any(e.entry_id in self.legacy_recovery for e in siblings):
+                return False
+            self.session.store.check_raw(entry.spread_sources[0].entry_id)
+        except (KeyError, OSError, RuntimeError, ValueError):
+            return False
+        return True
+
+    def restore_spread(self, entry_id: str) -> str:
+        """Replace this split's surviving leaves with its full input, returning its ID.
+
+        The first surviving leaf determines the position. Edits on the replaced
+        leaves are discarded. A retaken page is no longer a leaf of this split.
+        """
+        self._check_open()
+        if not self.can_restore_spread(entry_id):
+            raise ValueError("This spread cannot be restored in the current document state")
+        entry = self.entry(entry_id)
+        siblings = self.session.spread_siblings(entry)
+        source, *parents = entry.spread_sources
+        store = self.session.store
+        for sibling in siblings:
+            store.check_raw(sibling.entry_id, dict(source.children)[sibling.entry_id])
+        restored = CaptureEntry(
+            name=source.name,
+            store=store,
+            paths=store.paths_for_entry(source.entry_id),
+            entry_id=source.entry_id,
+            spread_sources=tuple(parents),
+            needs_review=True,
+            review_reasons=("spread_restored",),
+        )
+        with self._replace_spread_rows(siblings, (restored,)):
+            restored.paths = store.restore_spread(source.entry_id, source.digest)
+        for sibling in siblings:
+            store.remove_page(sibling.entry_id)
+        self._events.put(ControllerEvent("document", "Original spread restored", source.entry_id))
+        return source.entry_id
 
     def delete_pages(self, identities: Iterable[str]) -> int:
         self._check_open()
@@ -1331,10 +1434,14 @@ class ApplicationController:
             pages = process_loaded_items(
                 [(name, image)], options=options, cancel_cb=job.cancel.is_set
             )
+            split = split_spreads and any(page.spread_detected for page in pages)
+            if split and (len(pages) != 2 or not all(page.spread_detected for page in pages)):
+                raise ValueError(f"Incomplete spread split: {name}")
             for page in pages:
+                if job.cancel.is_set():
+                    raise RuntimeError("Import cancelled")
                 # Keep the entire editable source for single pages mixed into
                 # a book. Only a genuine split has already changed its frame.
-                split = split_spreads and page.spread_detected
                 contour = None if split else page.contour
                 backend = page.backend if contour is not None else None
                 crop_state = "proposed" if contour is not None else ("applied" if split else "none")
@@ -1366,6 +1473,12 @@ class ApplicationController:
                             staging_root=root,
                         )
                     )
+            if split:
+                if job.cancel.is_set():
+                    raise RuntimeError("Import cancelled")
+                identity = uuid4().hex
+                raw = self.session.store.prepare_spread(root, identity, image)
+                _link_spread(identity, name, raw, imported[-2], imported[-1])
             progress(f"Loaded {name}", len(imported))
         return imported
 
@@ -1390,6 +1503,7 @@ class ApplicationController:
                 expanded.extend(list_supported_in_folder(path) if path.is_dir() else [path])
             if not expanded:
                 raise ValueError("No supported images or PDFs in import sources")
+            register_import_sources(self.state_dir, expanded, write_json=_atomic_json)
             items = iter_input_items(expanded, pdf_dpi=int(pdf_dpi), cancel_cb=job.cancel.is_set)
             return self._stage_acquisition(
                 items, job, progress, detect_document=detect_document, split_spreads=split_spreads
@@ -1454,7 +1568,22 @@ class ApplicationController:
 
         def worker(job, progress):
             root = Path(job.directory.name)
-            processed = []
+            processed = {}
+            batch = BookLayoutBatch()
+            deferred = {}
+
+            def prepare(snapshot, request, diagnostics, pixels):
+                committed = CommittedPageProcessing.from_result(request, diagnostics, pixels)
+                prepared = store.prepare_current(root / snapshot.entry_id, pixels)
+                if (
+                    CommittedPageProcessing.fingerprint_image(_read(prepared.current))
+                    != committed.current_fingerprint
+                ):
+                    raise RuntimeError(
+                        "Staged processing pixels do not match their committed recipe"
+                    )
+                processed[snapshot.entry_id] = _Processed(snapshot, prepared, committed)
+
             for number, snapshot in enumerate(job.snapshots):
                 if job.cancel.is_set():
                     raise RuntimeError("Processing cancelled")
@@ -1475,22 +1604,36 @@ class ApplicationController:
                     source_fingerprint=None,
                     docshadow_gain=self.docshadow_gain,
                 )
-                result = process_document_page(_read(source), request)
-                committed = CommittedPageProcessing.from_result(
-                    request, result.diagnostics, result.image
-                )
-                prepared = store.prepare_current(root / snapshot.entry_id, result.image)
-                del result
                 if (
-                    CommittedPageProcessing.fingerprint_image(_read(prepared.current))
-                    != committed.current_fingerprint
+                    len(job.snapshots) > 1
+                    and request.postprocess_name == "Book"
+                    and request.page_layout != PAGE_LAYOUT_NONE
                 ):
-                    raise RuntimeError(
-                        "Staged processing pixels do not match their committed recipe"
-                    )
-                processed.append(_Processed(snapshot, prepared, committed))
+                    result = process_document_page(_read(source), before_layout(request))
+                    leaf = root / f"{number}-clean.png"
+                    _write(leaf, result.image)
+                    batch.measure(leaf, result.image, request)
+                    deferred[leaf] = (snapshot, request, result.diagnostics)
+                else:
+                    result = process_document_page(_read(source), request)
+                    prepare(snapshot, request, result.diagnostics, result.image)
+                del result
                 progress(f"Processing page {number + 1} of {len(job.snapshots)}", snapshot.entry_id)
-            return processed
+            for index, (leaf, profile) in enumerate(batch.profiles(), 1):
+                if job.cancel.is_set():
+                    raise RuntimeError("Processing cancelled")
+                snapshot, request, diagnostics = deferred[leaf]
+                request = replace(request, book_profile=profile)
+                image, layout, elapsed = place_leaf(leaf, request, profile)
+                diagnostics = replace(
+                    diagnostics,
+                    layout=layout,
+                    stage_durations_ms={**diagnostics.stage_durations_ms, "layout": elapsed},
+                )
+                prepare(snapshot, request, diagnostics, image)
+                del image
+                progress(f"Laying out page {index} of {len(deferred)}", snapshot.entry_id)
+            return [processed[s.entry_id] for s in job.snapshots if s.entry_id in processed]
 
         drafts, errors, versions = self.drafts.copy(), self.errors.copy(), self._versions.copy()
         generation = self._generation
@@ -1541,6 +1684,11 @@ class ApplicationController:
                 identity = page.snapshot.entry_id
                 entry = self.entry(identity)
                 backups[identity] = replace(entry)
+                previous_warnings = (
+                    set(entry.committed_processing.diagnostics.get("book_warnings", ()))
+                    if entry.committed_processing
+                    else set()
+                )
                 self.session.store.adopt_current(identity, page.prepared, job_dir)
                 entry.revision += 1
                 entry.committed_processing = page.committed
@@ -1569,6 +1717,11 @@ class ApplicationController:
                 ):
                     entry.detected_contour = entry.detected_backend = None
                     entry.crop_state = "none"
+                warnings = page.committed.diagnostics.get("book_warnings", ())
+                if previous_warnings or warnings:
+                    retained = tuple(r for r in entry.review_reasons if r not in previous_warnings)
+                    entry.review_reasons = tuple(dict.fromkeys((*retained, *warnings)))
+                    entry.needs_review = bool(entry.review_reasons)
                 entry.dewarp_control_points = (
                     request.dewarp_model.control_points if request.dewarp_model else None
                 )
@@ -1602,12 +1755,24 @@ class ApplicationController:
     def _publish_imported(self, imported: list[CaptureEntry], job_dir: Path) -> tuple[str, ...]:
         generation = self._generation
         adopted = []
+        archived = set()
         checkpoint_started = False
         try:
             with self.session.edit_reading_order():
                 for entry in imported:
+                    if entry.spread_sources:
+                        source = entry.spread_sources[0]
+                        if source.entry_id not in archived:
+                            self.session.store.adopt_page(
+                                job_dir, source.entry_id, spread_digest=source.digest
+                            )
+                            archived.add(source.entry_id)
                     entry.paths = self.session.store.adopt_page(job_dir, entry.entry_id)
                     adopted.append(entry.entry_id)
+                    if entry.spread_sources:
+                        self.session.store.check_raw(
+                            entry.entry_id, dict(source.children)[entry.entry_id]
+                        )
                     self.session.add_entry(entry)
                 self._generation += 1
                 checkpoint_started = True
@@ -1619,12 +1784,20 @@ class ApplicationController:
                 # before its pruning step releases any of their assets.
                 self._persist(drafts_first=True)
             else:
-                for identity in adopted:
+                for identity in (*adopted, *archived):
                     self.session.store.remove_page(identity)
             raise
         return tuple(adopted)
 
-    def export_pdf(self, path: Path, dpi: int = 300, *, jpeg_quality: int | None = None) -> str:
+    def export_pdf(
+        self,
+        path: Path,
+        dpi: int = 300,
+        *,
+        jpeg_quality: int | None = None,
+        overwrite: bool = False,
+    ) -> str:
+        """Publish the exact selected PDF. Only pass overwrite after confirming that path."""
         self._check_open()
         if not self.can_export:
             raise ValueError("Cannot export an empty document or pending/failed/busy page changes")
@@ -1632,9 +1805,9 @@ class ApplicationController:
             raise ValueError("PDF export DPI must be positive")
         if jpeg_quality is not None and not 1 <= jpeg_quality <= 100:
             raise ValueError("PDF JPEG quality must be between 1 and 100")
-        output = _canonical_export_target(
-            Path(path).with_suffix(".pdf"), description="PDF output path"
-        )
+        output = _canonical_export_target(require_pdf_path(path), description="PDF output path")
+        protect_originals(self.state_dir, output)
+        target = PdfTarget.select(output, overwrite=overwrite)
         snapshots = []
         for entry in self.session.entries:
             request = self.recipe(entry.entry_id)
@@ -1656,6 +1829,9 @@ class ApplicationController:
         store = self.session.store
 
         def worker(job, progress):
+            if target.revision is not None and not target.overwrite:
+                # Defer the refusal to the normal job result, without rendering any pages.
+                return target
             output.parent.mkdir(parents=True, exist_ok=True)
             guard = _pdf_export_lock(output)
             guard.__enter__()
@@ -1676,7 +1852,7 @@ class ApplicationController:
                 jpeg_quality=jpeg_quality,
                 cancel_cb=job.cancel.is_set,
             )
-            return output
+            return target
 
         return self._submit("export", worker, snapshots=snapshots, output=output)
 
@@ -1686,6 +1862,7 @@ class ApplicationController:
         if not self.can_export:
             raise ValueError("Cannot export an empty document or pending/failed/busy page changes")
         output = _canonical_export_target(Path(path), description="Images output path")
+        protect_originals(self.state_dir, output, directory=True)
         snapshots = tuple(
             _Snapshot(
                 entry.entry_id,
@@ -1706,7 +1883,11 @@ class ApplicationController:
             guard.__enter__()
             job.export_lock = guard
             names = tuple(f"page_{number:05d}.png" for number in range(1, len(snapshots) + 1))
-            _target, job.staged_output = _new_staged_directory(output, desired_names=names)
+            _target, job.staged_output, revision = _new_staged_directory(
+                output,
+                desired_names=names,
+                protect=lambda path: protect_originals(self.state_dir, path, directory=True),
+            )
             images = []
             for number, snapshot in enumerate(snapshots):
                 if job.cancel.is_set():
@@ -1722,7 +1903,7 @@ class ApplicationController:
                 base_name="page",
                 cancel_cb=job.cancel.is_set,
             )
-            return output
+            return revision
 
         return self._submit("export_images", worker, snapshots=snapshots, output=output)
 
@@ -1775,7 +1956,7 @@ class ApplicationController:
                     for snapshot in job.snapshots if job.kind == "process" else ():
                         if self._fresh(snapshot):
                             self.errors[snapshot.entry_id] = message
-                    if job.kind not in {"import", "retake"}:
+                    if job.kind not in {"import", "retake", "split"}:
                         self._persist()
                     events.append(
                         ControllerEvent(
@@ -1829,7 +2010,7 @@ class ApplicationController:
                             )
                         )
                 elif job.kind == "split":
-                    identities = self._publish_split(event.result)
+                    identities = self._publish_split(event.result, Path(job.directory.name))
                     events.append(
                         ControllerEvent(
                             "completed" if identities else "stale",
@@ -1853,10 +2034,20 @@ class ApplicationController:
                         )
                     else:
                         if job.kind == "export":
-                            replace_staged(job.staged_output, job.output)
+                            protect_originals(self.state_dir, job.output)
+                            event.result.publish(job.staged_output)
                         else:
+                            protect_originals(
+                                self.state_dir,
+                                job.output,
+                                directory=True,
+                                members=event.result.values(),
+                            )
                             _replace_directory_atomically(
-                                job.staged_output, job.output, cancel_cb=job.cancel.is_set
+                                job.staged_output,
+                                job.output,
+                                cancel_cb=job.cancel.is_set,
+                                revision=event.result,
                             )
                         events.append(
                             ControllerEvent(
@@ -1869,7 +2060,7 @@ class ApplicationController:
                         self.errors[snapshot.entry_id] = str(exc)
                 # Acquisition publication already rolls back. A second save on
                 # a full disk must not swallow the camera's failure acknowledgement.
-                if job.kind not in {"import", "retake"} and not self._closed:
+                if job.kind not in {"import", "retake", "split"} and not self._closed:
                     self._persist()
                 events.append(ControllerEvent("error", str(exc), job_id=event.job_id))
             finally:

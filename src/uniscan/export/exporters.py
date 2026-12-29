@@ -17,6 +17,7 @@ from typing import Sequence
 import numpy as np
 
 from uniscan.core.pipeline import build_pdf_from_images
+from uniscan.export.safety import PdfTarget, require_pdf_path
 from uniscan.io.loaders import imread_unicode, imwrite_unicode
 
 CancelCb = Callable[[], bool]
@@ -89,6 +90,12 @@ def _path_key(path: Path) -> str:
 
 def _canonical_export_target(path: Path, *, description: str) -> Path:
     """Return one canonical sibling path without following the target itself."""
+    if os.name == "nt" and any(
+        part not in {path.anchor, ".."}
+        and (part.endswith((" ", ".")) or ":" in part or Path(part).is_reserved())
+        for part in path.parts
+    ):
+        raise ValueError(f"Invalid Windows {description}: {path}")
     absolute = _absolute_path(path)
     if absolute == absolute.parent:
         raise ValueError(f"The filesystem root cannot be used as {description}.")
@@ -363,12 +370,17 @@ def _rollback_directory_transaction(payload: dict[str, object]) -> bool:
     return _cleanup_path_best_effort(staged) and not backup.exists()
 
 
-def _recover_directory_backup(output_dir: Path) -> None:
+def _recover_directory_backup(
+    output_dir: Path, *, protect: Callable[[Path], None] | None = None
+) -> None:
     """Recover only the exact backup named by a validated durable journal."""
     journal = _directory_transaction_path(output_dir)
     if not (journal.exists() or _is_link_like(journal)):
         return
     payload = _load_directory_transaction(journal, output_dir=output_dir)
+    if protect is not None:
+        for key in ("target", "backup", "staged"):
+            protect(Path(payload[key]))
     if payload["state"] == "prepared":
         cleanup_complete = _rollback_directory_transaction(payload)
     else:
@@ -383,13 +395,39 @@ def _recover_directory_backup(output_dir: Path) -> None:
         raise RuntimeError("Recovered image-directory transaction journal is locked.")
 
 
+def _directory_revision(path: Path) -> dict[Path, tuple[int, ...]]:
+    """Detect files added, removed or edited while a replacement tree is staged."""
+    if not path.exists() and not _is_link_like(path):
+        return {}
+    revision = {}
+    pending = [path]
+    while pending:
+        item = pending.pop()
+        info = item.lstat()
+        if stat.S_ISLNK(info.st_mode) or (
+            getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise ValueError(f"Image-output directory contains a link or junction: {item}")
+        if stat.S_ISDIR(info.st_mode):
+            pending.extend(item.iterdir())
+        # Staging unrelated files by hard link changes link counts and POSIX ctime.
+        revision[item] = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    return revision
+
+
 def _replace_directory_atomically(
     staged_dir: Path,
     output_dir: Path,
     *,
     cancel_cb: CancelCb | None,
+    revision: dict[Path, tuple[int, ...]],
 ) -> None:
     """Replace one directory through a durable, exact-path transaction journal."""
+    if (
+        output_dir.parent.resolve() != output_dir.parent
+        or _directory_revision(output_dir) != revision
+    ):
+        raise ValueError(f"Images output changed during export: {output_dir}")
     transaction_id = uuid.uuid4().hex
     backup = output_dir.with_name(f".{output_dir.name}.backup-{transaction_id}")
     journal = _directory_transaction_path(output_dir)
@@ -405,7 +443,7 @@ def _replace_directory_atomically(
         "target": str(_absolute_path(output_dir)),
         "staged": str(_absolute_path(staged_dir)),
         "backup": str(_absolute_path(backup)),
-        "hadTarget": output_dir.exists() or _is_link_like(output_dir),
+        "hadTarget": bool(revision),
     }
     try:
         _check_cancelled(cancel_cb)
@@ -413,12 +451,20 @@ def _replace_directory_atomically(
         if payload["hadTarget"]:
             os.replace(output_dir, backup)
         _check_cancelled(cancel_cb)
+        if output_dir.exists() or _is_link_like(output_dir):
+            raise ValueError(f"Images output appeared during export: {output_dir}")
         os.replace(staged_dir, output_dir)
         _check_cancelled(cancel_cb)
         payload["state"] = "committed"
         _write_directory_transaction(journal, payload)
     except Exception:
         if journal.exists():
+            if staged_dir.exists() and (output_dir.exists() or _is_link_like(output_dir)):
+                # Another writer created the destination. Never roll back over it.
+                _cleanup_path_best_effort(journal)
+                if backup.exists():
+                    raise RuntimeError(f"Output changed. Previous files preserved at {backup}")
+                raise
             rollback_clean = _rollback_directory_transaction(payload)
             if rollback_clean:
                 _cleanup_path_best_effort(journal)
@@ -431,7 +477,12 @@ def _replace_directory_atomically(
 
 
 def _validate_base_name(base_name: str) -> None:
-    if not base_name or base_name in {".", ".."} or Path(base_name).name != base_name:
+    if (
+        not base_name
+        or base_name in {".", ".."}
+        or Path(base_name).name != base_name
+        or (os.name == "nt" and ":" in base_name)
+    ):
         raise ValueError("Image base_name must be one plain file-name component.")
 
 
@@ -558,15 +609,17 @@ def _new_staged_directory(
     output_dir: Path,
     *,
     desired_names: Sequence[str],
-) -> tuple[Path, Path]:
+    protect: Callable[[Path], None] | None = None,
+) -> tuple[Path, Path, dict[Path, tuple[int, ...]]]:
     output_dir = Path(os.path.abspath(output_dir))
     if output_dir == output_dir.parent:
         raise ValueError("The filesystem root cannot be used as an images output directory.")
-    _recover_directory_backup(output_dir)
+    _recover_directory_backup(output_dir, protect=protect)
     if _is_link_like(output_dir):
         raise ValueError(f"Images output path cannot be a link or junction: {output_dir}")
     if output_dir.exists() and not output_dir.is_dir():
         raise ValueError(f"Images output path exists and is not a directory: {output_dir}")
+    revision = _directory_revision(output_dir)
     output_dir.parent.mkdir(parents=True, exist_ok=True)
     staged_dir = Path(tempfile.mkdtemp(prefix=f".{output_dir.name}.stage-", dir=output_dir.parent))
     try:
@@ -587,7 +640,7 @@ def _new_staged_directory(
         manifest_path = staged_dir / _EXPORT_MANIFEST_NAME
         if manifest_path.exists():
             manifest_path.unlink()
-        return output_dir, staged_dir
+        return output_dir, staged_dir, revision
     except Exception:
         _remove_path(staged_dir)
         raise
@@ -612,6 +665,21 @@ def _image_format_family(ext: str) -> str:
     return normalized
 
 
+@contextmanager
+def _stage_pdf(output: Path, *, overwrite: bool):
+    target = PdfTarget.select(output, overwrite=overwrite)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with _pdf_export_lock(output):
+        fd, name = tempfile.mkstemp(prefix=".uniscan-", suffix=".pdf", dir=output.parent)
+        os.close(fd)
+        staged = Path(name)
+        try:
+            yield staged
+            target.publish(staged)
+        finally:
+            staged.unlink(missing_ok=True)
+
+
 def export_pages_as_pdf(
     pages: Sequence[np.ndarray],
     *,
@@ -619,20 +687,18 @@ def export_pages_as_pdf(
     dpi: int = 300,
     jpeg_quality: int | None = None,
     cancel_cb: CancelCb | None = None,
+    overwrite: bool = False,
 ) -> Path:
     """Export pages to one merged PDF."""
     if len(pages) == 0:
         raise ValueError("No pages to export.")
 
     out_pdf = _canonical_export_target(
-        Path(out_pdf).with_suffix(".pdf"),
+        require_pdf_path(out_pdf),
         description="PDF output path",
     )
-    if out_pdf.exists() and not out_pdf.is_file():
-        raise ValueError(f"PDF output path is not a regular file: {out_pdf}")
-    out_pdf.parent.mkdir(parents=True, exist_ok=True)
 
-    with _pdf_export_lock(out_pdf):
+    with _stage_pdf(out_pdf, overwrite=overwrite) as staged:
         _check_cancelled(cancel_cb)
         with tempfile.TemporaryDirectory(prefix="uniscan_pdf_") as tmp:
             tmp_dir = Path(tmp)
@@ -647,7 +713,7 @@ def export_pages_as_pdf(
             _check_cancelled(cancel_cb)
             build_pdf_from_images(
                 image_paths,
-                out_pdf=out_pdf,
+                out_pdf=staged,
                 dpi=int(dpi),
                 jpeg_quality=jpeg_quality,
                 cancel_cb=cancel_cb,
@@ -675,7 +741,7 @@ def export_pages_as_files(
         description="Images output path",
     )
     with _directory_export_lock(output_dir):
-        output_dir, staged_dir = _new_staged_directory(
+        output_dir, staged_dir, revision = _new_staged_directory(
             output_dir,
             desired_names=output_names,
         )
@@ -690,7 +756,9 @@ def export_pages_as_files(
                 _check_cancelled(cancel_cb)
                 output_paths.append(output_dir / staged_path.name)
             _write_owned_files_manifest(staged_dir, base_name=base_name, files=output_names)
-            _replace_directory_atomically(staged_dir, output_dir, cancel_cb=cancel_cb)
+            _replace_directory_atomically(
+                staged_dir, output_dir, cancel_cb=cancel_cb, revision=revision
+            )
             return output_paths
         except Exception:
             if staged_dir.exists():
@@ -705,27 +773,34 @@ def export_image_paths_as_pdf(
     dpi: int = 300,
     jpeg_quality: int | None = None,
     cancel_cb: CancelCb | None = None,
+    overwrite: bool = False,
 ) -> Path:
     """Export image file paths to merged PDF without loading all images in memory."""
     if len(image_paths) == 0:
         raise ValueError("No image paths to export.")
     out_pdf = _canonical_export_target(
-        Path(out_pdf).with_suffix(".pdf"),
+        require_pdf_path(out_pdf),
         description="PDF output path",
     )
-    if out_pdf.exists() and not out_pdf.is_file():
-        raise ValueError(f"PDF output path is not a regular file: {out_pdf}")
-    out_pdf.parent.mkdir(parents=True, exist_ok=True)
-    with _pdf_export_lock(out_pdf):
+    if any(Path(source).resolve() == out_pdf for source in image_paths):
+        raise ValueError(f"PDF output cannot replace a source file: {out_pdf}")
+    with _stage_pdf(out_pdf, overwrite=overwrite) as staged:
         _check_cancelled(cancel_cb)
         build_pdf_from_images(
             [Path(p) for p in image_paths],
-            out_pdf=out_pdf,
+            out_pdf=staged,
             dpi=int(dpi),
             jpeg_quality=jpeg_quality,
             cancel_cb=cancel_cb,
         )
     return out_pdf
+
+
+def _export_staged_pdf(image_paths: Sequence[Path], *, out_pdf: Path, **options) -> Path:
+    """Batch reserves an empty sibling with mkstemp before calling the exporter."""
+    if out_pdf.stat().st_size != 0:
+        raise ValueError(f"PDF stage must be empty: {out_pdf}")
+    return export_image_paths_as_pdf(image_paths, out_pdf=out_pdf, overwrite=True, **options)
 
 
 def export_image_paths_as_files(
@@ -746,10 +821,29 @@ def export_image_paths_as_files(
         Path(output_dir),
         description="Images output path",
     )
+    sources = tuple(Path(source).resolve() for source in image_paths)
+
+    def protect(directory: Path) -> None:
+        if any(source.is_relative_to(directory) for source in sources):
+            raise ValueError(f"Images output directory cannot contain input files: {directory}")
+
     with _directory_export_lock(output_dir):
-        output_dir, staged_dir = _new_staged_directory(
+        # An exact refresh of already owned files can leave every source in place.
+        if (
+            sources == tuple(output_dir / name for name in output_names)
+            and _load_owned_files(output_dir) == (base_name, output_names)
+            and not _directory_transaction_path(output_dir).exists()
+        ):
+            for source in sources:
+                _check_cancelled(cancel_cb)
+                if imread_unicode(source) is None:
+                    raise RuntimeError(f"Cannot read source image: {source}")
+            return list(sources)
+        protect(output_dir)
+        output_dir, staged_dir, revision = _new_staged_directory(
             output_dir,
             desired_names=output_names,
+            protect=protect,
         )
 
         out_paths: list[Path] = []
@@ -774,7 +868,9 @@ def export_image_paths_as_files(
                 _check_cancelled(cancel_cb)
                 out_paths.append(output_dir / staged_path.name)
             _write_owned_files_manifest(staged_dir, base_name=base_name, files=output_names)
-            _replace_directory_atomically(staged_dir, output_dir, cancel_cb=cancel_cb)
+            _replace_directory_atomically(
+                staged_dir, output_dir, cancel_cb=cancel_cb, revision=revision
+            )
             return out_paths
         except Exception:
             if staged_dir.exists():

@@ -11,6 +11,8 @@ import time
 import cv2
 import numpy as np
 
+from .book_review import book_review_reasons
+from .book_rules import table_grid
 from .cleanup import (
     DESPECKLE_CHOICES,
     BINARIZATION_NONE,
@@ -101,6 +103,7 @@ class PageProcessingRequest:
     page_layout: str = PAGE_LAYOUT_NONE
     page_dpi: int = 300
     page_margin_mm: float = 10.0
+    book_profile: tuple[float, float] | None = field(default=None, kw_only=True)
     horizontal_alignment: str = "center"
     vertical_alignment: str = "center"
     lighting_diagnostics: bool = False
@@ -138,6 +141,8 @@ class PageProcessingDiagnostics:
     geometry_resample_count: int = 0
     recipe_migration_reason: str | None = None
     cache_hits: tuple[str, ...] = ()
+    book_warnings: tuple[str, ...] = ()
+    table_aligned: bool = False
 
 
 @dataclass(slots=True, frozen=True)
@@ -624,17 +629,29 @@ def process_document_page(
         cache_hits=cache_hits,
     )
     deskew_angle = float(deskew_payload["angle_degrees"])
+    ruled = None
+    if (
+        request.postprocess_name == "Book"
+        and request.dewarp_method == "auto"
+        and request.dewarp_model is None
+        and request.deskew_method != "manual"
+        and (not dewarp.applied or dewarp_map is not None)
+    ):
+        ruled = table_grid(deskewed)
+        if cache is not None and ruled is not None:
+            upstream_key = cache.stage_key(upstream_key, "book_table", {"version": 1})
     active_geometry_count = (
         int(upstream_active)
         + int(perspective_active)
         + int(dewarp.applied)
         + int(abs(deskew_angle) >= 0.05)
+        + int(ruled is not None)
     )
     geometry_resample_count = active_geometry_count
     if active_geometry_count == 0:
         geometry_output = oriented
         geometry_resample_count = 0
-    elif active_geometry_count == 1:
+    elif active_geometry_count == 1 and ruled is None:
         # Each individual implementation already performs exactly one sample.
         if perspective_active:
             geometry_output = geometry_preview
@@ -654,6 +671,8 @@ def process_document_page(
             composed = (
                 deskew_map if composed is None else compose_backward_maps(composed, deskew_map)
             )
+        if ruled is not None:
+            composed = ruled if composed is None else compose_backward_maps(composed, ruled)
         assert composed is not None
         if dewarp.selected_method == DEWARP_METHOD_DOCSCANNER:
             from .docscanner import sample_backward_map
@@ -742,7 +761,7 @@ def process_document_page(
         upstream_key=upstream_key,
         options={
             "postprocess": request.postprocess_name,
-            **({"book_edge_version": 2} if request.postprocess_name == "Book" else {}),
+            **({"book_edge_version": 3} if request.postprocess_name == "Book" else {}),
             "preprocess": (
                 asdict(request.preprocess_settings)
                 if request.preprocess_settings is not None
@@ -759,6 +778,9 @@ def process_document_page(
         cache_hits=cache_hits,
     )
     _cancelled(request)
+    # Compare registered pixels across cleanup, including cache hits.
+    # No resizing, final centring or quarter-turn can mask a lost edge stroke.
+    warnings = book_review_reasons(dewarped, cleaned) if request.postprocess_name == "Book" else ()
     # Corners, wave curves and protected regions retain the coordinate frame in
     # which they were edited. Turn the corrected content exactly once for layout.
     if turn:
@@ -780,6 +802,7 @@ def process_document_page(
             "align_x": request.horizontal_alignment,
             "align_y": request.vertical_alignment,
             "preserve_marks": request.postprocess_name == "Book",
+            "book_profile": request.book_profile,
         },
         operation=lambda: layout_document_page(
             cleaned,
@@ -789,6 +812,7 @@ def process_document_page(
             horizontal_alignment=request.horizontal_alignment,
             vertical_alignment=request.vertical_alignment,
             preserve_marks=request.postprocess_name == "Book",
+            book_profile=request.book_profile,
         ),
         encode_diagnostics=asdict,
         decode_diagnostics=_layout_from_dict,
@@ -823,5 +847,7 @@ def process_document_page(
             geometry_resample_count=geometry_resample_count,
             recipe_migration_reason=request.recipe_migration_reason,
             cache_hits=tuple(cache_hits),
+            book_warnings=warnings,
+            table_aligned=ruled is not None,
         ),
     )

@@ -15,6 +15,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from uniscan.core.pipeline import PipelineOptions, process_loaded_items
+from uniscan.core.book_layout import BookLayoutBatch, before_layout, place_leaf
 from uniscan.core.orientation import ORIENTATION_METHOD_CHOICES, OrientationDiagnostics
 from uniscan.core.layout import (
     HORIZONTAL_ALIGNMENTS,
@@ -54,17 +55,19 @@ from uniscan.core.scanner_adapter import (
     DETECTOR_BACKEND_OPENCV_HOUGH,
     DETECTOR_BACKEND_OPENCV_MINRECT,
 )
-from uniscan.export import export_image_paths_as_files, export_image_paths_as_pdf
+from uniscan.export import export_image_paths_as_files
 from uniscan.export.exporters import (
     _canonical_export_target,
     _clone_directory_for_staging,
     _directory_export_lock,
     _directory_export_lock_path,
     _exclusive_export_lock,
+    _export_staged_pdf as export_image_paths_as_pdf,
     _file_export_lock,
     _file_export_lock_path,
     _is_link_like,
 )
+from uniscan.export.safety import require_pdf_path
 from uniscan.io import (
     DEFAULT_MAX_INPUT_PIXELS,
     IMG_EXTS,
@@ -160,6 +163,7 @@ class PageRunReport:
     content_box: tuple[int, int, int, int] | None = None
     content_confidence: float = 0.0
     layout_scale: float = 1.0
+    table_aligned: bool = False
     layout_reason: str | None = None
     binarization_method: str = "none"
     despeckle_strength: str = "none"
@@ -205,12 +209,23 @@ class _StagedTarget:
     target: Path
 
 
+def _batch_pdf_path(path: Path) -> Path:
+    # Keep the CLI shorthand for a new file only. Never replace a supplied suffix.
+    path = Path(path)
+    if not path.suffix and path.name and not path.name.endswith((".", " ")):
+        candidate = path.with_name(path.name + ".pdf")
+        if candidate.exists() or _is_link_like(candidate):
+            raise ValueError(f"Specify the exact .pdf output path explicitly: {candidate}")
+        return candidate
+    return require_pdf_path(path)
+
+
 def resolve_input_paths(inputs: Sequence[Path], *, output_pdf: Path) -> tuple[Path, ...]:
     """Expand files and folders while preserving argument and natural folder order."""
     if not inputs:
         raise ValueError("At least one input file or folder is required.")
 
-    output_resolved = output_pdf.with_suffix(".pdf").resolve()
+    output_resolved = _batch_pdf_path(output_pdf).resolve()
     resolved: list[Path] = []
     seen: set[Path] = set()
 
@@ -232,7 +247,9 @@ def resolve_input_paths(inputs: Sequence[Path], *, output_pdf: Path) -> tuple[Pa
 
         for candidate in candidates:
             candidate_resolved = candidate.resolve()
-            if candidate_resolved == output_resolved:
+            if candidate_resolved == output_resolved or (
+                output_resolved.exists() and candidate.samefile(output_resolved)
+            ):
                 raise ValueError("Output PDF cannot also be an input discovered in a folder.")
             if candidate_resolved in seen:
                 continue
@@ -298,6 +315,9 @@ def _validate_output_targets(
         raise ValueError("PDF output cannot also be an input file.")
     if report_resolved in input_resolved:
         raise ValueError("JSON report cannot also be an input file.")
+    for path in (output_pdf, report_path):
+        if path.exists() and path.stat().st_nlink != 1:
+            raise ValueError(f"Output cannot replace a hard-linked file: {path}")
 
     # A file target used as another target's parent would make publication order
     # destructive or impossible (for example ``out.pdf/report.json``).
@@ -322,7 +342,9 @@ def _validate_output_targets(
         report_resolved
     ):
         raise ValueError("Images output directory cannot be nested below a file output path.")
-    if any(path.is_relative_to(images_resolved) for path in input_resolved):
+    if any(path.is_relative_to(images_resolved) for path in input_resolved) or any(
+        path.parent.resolve().is_relative_to(images_resolved) for path in input_files
+    ):
         raise ValueError("Images output directory cannot contain input files.")
     if images_resolved in input_resolved:
         raise ValueError("Images output directory cannot also be an input file.")
@@ -1033,6 +1055,7 @@ def _report_payload(
                 "contentBox": list(page.content_box) if page.content_box is not None else None,
                 "contentConfidence": page.content_confidence,
                 "layoutScale": page.layout_scale,
+                "tableAligned": page.table_aligned,
                 "layoutReason": page.layout_reason,
                 "binarizationMethod": page.binarization_method,
                 "despeckleStrength": page.despeckle_strength,
@@ -1256,11 +1279,13 @@ def run_batch_pipeline(
         raise ValueError("Stage cache size must be at least 1 MiB.")
 
     output_pdf = _canonical_export_target(
-        Path(output_pdf).with_suffix(".pdf"),
+        _batch_pdf_path(output_pdf),
         description="PDF output path",
     )
     report_path = _canonical_export_target(
-        Path(report_path) if report_path else output_pdf.with_suffix(".pdf.report.json"),
+        Path(report_path)
+        if report_path
+        else output_pdf.with_name(output_pdf.name + ".report.json"),
         description="JSON report path",
     )
     images_dir = (
@@ -1296,6 +1321,20 @@ def run_batch_pipeline(
             recorded_targets=recorded_targets,
             current_targets=transaction_targets,
         )
+        # A previous export's target, backup or stage can now be an input.
+        # Missing inputs must still allow recovery of an unrelated transaction.
+        recovery_paths = {
+            Path(entry[key])
+            for entry in recorded_payload["entries"]
+            for key in ("target", "backup", "staged")
+        }
+        for raw in inputs:
+            source = Path(raw)
+            files = list_supported_in_folder(source) if source.is_dir() else [source]
+            for path in files:
+                physical = path.resolve()
+                if any(physical.is_relative_to(dest) for dest in recovery_paths):
+                    raise ValueError(f"Cannot recover over an input file: {path}")
         _recover_batch_transaction(
             transaction_journal,
             expected_targets=recorded_targets,
@@ -1342,6 +1381,10 @@ def run_batch_pipeline(
         else 0
     )
     processing_orientation_method = "none" if pre_split_rotation else orientation_method
+    editor_geometry = (
+        postprocess_name == "Book" and detector_policy == "auto" and not pre_split_rotation
+    )
+    typeset = postprocess_name == "Book" and page_layout != PAGE_LAYOUT_NONE
     options = PipelineOptions(
         detect_document=bool(detect_document),
         two_page_mode=bool(two_page_mode),
@@ -1349,6 +1392,7 @@ def run_batch_pipeline(
         detector_backends=detector_backends,
         strict_detect=bool(strict_detect),
         pre_split_rotation_degrees=pre_split_rotation,
+        rectify_split_pages=not editor_geometry,
     )
 
     staged_targets: list[_StagedTarget] = []
@@ -1357,6 +1401,7 @@ def run_batch_pipeline(
     with tempfile.TemporaryDirectory(prefix="uniscan_pages_") as tmp:
         page_stage_dir = Path(tmp)
         staged_page_paths: list[Path] = []
+        batch = BookLayoutBatch()
 
         for loaded_item in iter_input_items(
             input_files,
@@ -1379,31 +1424,47 @@ def run_batch_pipeline(
             )
             for page in page_results:
                 page_started = time.perf_counter()
+                # The editor retains a full raw page with a proposed contour,
+                # or a rectified leaf after a split. Use the same input frame
+                # here so auto-orientation and every later operation agree.
+                source = page.current
+                corners = None
+                if editor_geometry:
+                    source = page.warped if page.spread_detected else page.raw
+                    if (
+                        not page.spread_detected
+                        and page.contour is not None
+                        and not page.needs_review
+                    ):
+                        corners = tuple(map(tuple, page.contour.tolist()))
+                request = PageProcessingRequest(
+                    perspective_points=corners,
+                    orientation_method=processing_orientation_method,
+                    deskew_method=deskew_method,
+                    deskew_angle_degrees=deskew_angle_degrees,
+                    dewarp_method=dewarp_method,
+                    uvdoc_cache_home=uvdoc_cache_home,
+                    auto_dewarp_uvdoc=auto_dewarp_uvdoc,
+                    auto_dewarp_uvdoc_grid=auto_dewarp_uvdoc_grid,
+                    shadow_method=shadow_method,
+                    postprocess_name=postprocess_name,
+                    preprocess_settings=preprocess_settings,
+                    page_layout=page_layout,
+                    page_dpi=output_dpi,
+                    page_margin_mm=page_margin_mm,
+                    horizontal_alignment=horizontal_alignment,
+                    vertical_alignment=vertical_alignment,
+                    lighting_diagnostics=lighting_diagnostics,
+                    stage_cache=stage_cache,
+                    geometry_source=None if editor_geometry else page.geometry_source,
+                    upstream_backward_map=None if editor_geometry else page.geometry_map,
+                    upstream_pixels_resampled=False
+                    if editor_geometry
+                    else page.geometry_was_resampled,
+                    cancel_cb=cancel_cb,
+                )
                 processed = process_document_page(
-                    page.current,
-                    PageProcessingRequest(
-                        orientation_method=processing_orientation_method,
-                        deskew_method=deskew_method,
-                        deskew_angle_degrees=deskew_angle_degrees,
-                        dewarp_method=dewarp_method,
-                        uvdoc_cache_home=uvdoc_cache_home,
-                        auto_dewarp_uvdoc=auto_dewarp_uvdoc,
-                        auto_dewarp_uvdoc_grid=auto_dewarp_uvdoc_grid,
-                        shadow_method=shadow_method,
-                        postprocess_name=postprocess_name,
-                        preprocess_settings=preprocess_settings,
-                        page_layout=page_layout,
-                        page_dpi=output_dpi,
-                        page_margin_mm=page_margin_mm,
-                        horizontal_alignment=horizontal_alignment,
-                        vertical_alignment=vertical_alignment,
-                        lighting_diagnostics=lighting_diagnostics,
-                        stage_cache=stage_cache,
-                        geometry_source=page.geometry_source,
-                        upstream_backward_map=page.geometry_map,
-                        upstream_pixels_resampled=page.geometry_was_resampled,
-                        cancel_cb=cancel_cb,
-                    ),
+                    source, before_layout(request) if typeset else request
                 )
                 current = processed.image
                 processing_diagnostics = processed.diagnostics
@@ -1428,6 +1489,11 @@ def run_batch_pipeline(
                 if cancel_cb is not None and cancel_cb():
                     raise RuntimeError("Cancelled by user.")
                 staged_page_paths.append(page_path)
+                if typeset:
+                    batch.measure(page_path, current, request)
+                warnings = tuple(
+                    dict.fromkeys((*page.review_reasons, *processing_diagnostics.book_warnings))
+                )
                 page_reports.append(
                     PageRunReport(
                         index=len(staged_page_paths),
@@ -1486,6 +1552,7 @@ def run_batch_pipeline(
                         ),
                         content_confidence=layout_diagnostics.content_confidence,
                         layout_scale=layout_diagnostics.scale,
+                        table_aligned=processing_diagnostics.table_aligned,
                         layout_reason=layout_diagnostics.reason,
                         binarization_method=binarization_method,
                         despeckle_strength=despeckle_strength,
@@ -1511,14 +1578,45 @@ def run_batch_pipeline(
                         spread_detected=page.spread_detected,
                         spread_confidence=page.spread_confidence,
                         spread_reason=page.spread_reason,
-                        needs_review=page.needs_review,
-                        review_reasons=page.review_reasons,
+                        needs_review=page.needs_review or bool(warnings),
+                        review_reasons=warnings,
                         boundary_dark_border_fraction=page.boundary_dark_border_fraction,
                     )
                 )
 
         if not staged_page_paths:
             raise ValueError("The input did not produce any pages.")
+
+        if typeset:
+            layout_request = PageProcessingRequest(
+                page_layout=page_layout,
+                page_dpi=output_dpi,
+                page_margin_mm=page_margin_mm,
+                horizontal_alignment=horizontal_alignment,
+                vertical_alignment=vertical_alignment,
+            )
+            for index, (path, profile) in enumerate(batch.profiles()):
+                if cancel_cb and cancel_cb():
+                    raise RuntimeError("Cancelled by user.")
+                placed, layout, elapsed = place_leaf(path, layout_request, profile)
+                if not imwrite_unicode(path, placed):
+                    raise RuntimeError(f"Failed to write book layout: {path}")
+                del placed
+                box = layout.content_box
+                original_report = page_reports[index]
+                page_reports[index] = replace(
+                    original_report,
+                    duration_ms=round(original_report.duration_ms + elapsed, 3),
+                    layout_applied=layout.applied,
+                    layout_scale=layout.scale,
+                    layout_reason=layout.reason,
+                    content_box=(box.x, box.y, box.width, box.height),
+                    content_confidence=layout.content_confidence,
+                    processing_stage_durations_ms={
+                        **original_report.processing_stage_durations_ms,
+                        "layout": elapsed,
+                    },
+                )
 
         report_payload = _report_payload(
             output_pdf=output_pdf,

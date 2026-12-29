@@ -225,6 +225,13 @@ class QtCaptureWidget(QWidget):
         self.retake_label.setTextFormat(Qt.TextFormat.PlainText)
         self.retake_label.setWordWrap(True)
         retake.addWidget(self.retake_label)
+        warning = QLabel(
+            "The next capture replaces this image and clears its edit history. "
+            "This cannot be undone."
+        )
+        warning.setObjectName("reviewNote")
+        warning.setWordWrap(True)
+        retake.addWidget(warning)
         self.retake_thumbnail = QLabel()
         self.retake_thumbnail.setFixedSize(70, 90)
         self.retake_thumbnail.setAlignment(Qt.AlignmentFlag.AlignCenter)

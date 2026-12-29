@@ -356,6 +356,7 @@ class PageStore:
         original_image: np.ndarray | None,
         current_image: np.ndarray | None,
         display_repairs: frozenset[Path] = frozenset(),
+        restore_raw: bool = False,
     ) -> PagePaths:
         page_dir = self._recover_page_locked(entry_id)
         _page_dir, stage_dir, backup_dir = self._page_directories(entry_id)
@@ -365,14 +366,28 @@ class PageStore:
         shutil.rmtree(backup_dir, ignore_errors=True)
         stage_dir.mkdir()
         try:
-            self._stage_page_set_update(
-                self._paths_for_page_dir(page_dir),
-                stage_dir,
-                raw_image=raw_image,
-                original_image=original_image,
-                current_image=current_image,
-                display_repairs=display_repairs,
-            )
+            existing = self._paths_for_page_dir(page_dir)
+            if restore_raw:
+                # Automatic splits archive only raw.png. Manual ones may
+                # have cropped or processed derivatives. Reset both alike.
+                new = self._paths_for_page_dir(stage_dir)
+                self._link_or_copy_file(existing.raw, new.raw)
+                shutil.copyfile(new.raw, new.original)
+                shutil.copyfile(new.raw, new.current)
+                pixels = self._read_image_file(new.raw)
+                self.write_preview(new.preview_raw, pixels)
+                shutil.copyfile(new.preview_raw, new.preview_original)
+                shutil.copyfile(new.preview_raw, new.preview_current)
+                self.write_thumbnail(new.thumb, pixels)
+            else:
+                self._stage_page_set_update(
+                    existing,
+                    stage_dir,
+                    raw_image=raw_image,
+                    original_image=original_image,
+                    current_image=current_image,
+                    display_repairs=display_repairs,
+                )
             replace_staged(page_dir, backup_dir)
             try:
                 replace_staged(stage_dir, page_dir)
@@ -452,6 +467,31 @@ class PageStore:
             stage, raw_image=raw, warped_image=original, current_image=original
         )
 
+    def prepare_spread(self, job_dir: Path, entry_id: str, image: np.ndarray) -> Path:
+        """Store the input once, before either half's geometry or cleanup."""
+        stage = job_dir / self._validate_entry_id(entry_id)
+        stage.mkdir()
+        raw = self._paths_for_page_dir(stage).raw
+        self._atomic_image_write(raw, image, kind="spread source")
+        return raw
+
+    def check_raw(self, entry_id: str, digest: str | None = None) -> None:
+        """Cheap availability check for commands, content verification before replacing."""
+        with self.locked_page_paths(entry_id) as paths:
+            if not self._checked_exists(paths.raw) or not paths.raw.stat().st_size:
+                raise ValueError(f"Missing spread image: {entry_id}")
+            if digest is not None and self.image_digest(paths.raw) != digest:
+                raise ValueError(f"Spread image has changed: {entry_id}")
+
+    def restore_spread(self, entry_id: str, digest: str) -> PagePaths:
+        """Promote a hidden raw image to a full page, keeping its encoded bytes intact."""
+        with self.locked_page_paths(entry_id) as paths:
+            self.check_raw(entry_id, digest)
+            self._validated_png_size(paths.raw)
+            return self._replace_page_set_locked(
+                entry_id, raw_image=None, original_image=None, current_image=None, restore_raw=True
+            )
+
     @staticmethod
     def _check_staged_files(job_dir: Path, entry_id: str, files: tuple[Path, ...]) -> None:
         prepared = job_dir / entry_id
@@ -468,6 +508,12 @@ class PageStore:
     def _file_digest(path: Path) -> bytes:
         with path.open("rb") as stream:
             return hashlib.file_digest(stream, "sha256").digest()
+
+    @classmethod
+    def image_digest(cls, path: Path, *, verify_png: bool = False) -> str:
+        if verify_png:
+            cls._validated_png_size(path)
+        return cls._file_digest(path).hex()
 
     def prepare_current(self, directory: Path, pixels: np.ndarray) -> PreparedCurrent:
         """Encode and seal just the assets changed by processing, in worker-owned storage."""
@@ -497,7 +543,9 @@ class PageStore:
             for source, target in zip(sources, live.current_assets(), strict=True):
                 replace_staged(source, target)
 
-    def adopt_page(self, job_dir: Path, entry_id: str) -> PagePaths:
+    def adopt_page(
+        self, job_dir: Path, entry_id: str, *, spread_digest: str | None = None
+    ) -> PagePaths:
         """Publish the new page by rename after checking the worker's complete file set."""
         target, stage, backup = self._page_directories(entry_id)
         prepared = job_dir / entry_id
@@ -505,7 +553,12 @@ class PageStore:
         with self._lock:
             if any(os.path.lexists(path) for path in (target, stage, backup)):
                 raise RuntimeError(f"Page already exists: {entry_id}")
-            self._check_staged_files(job_dir, entry_id, astuple(expected))
+            if spread_digest is None:
+                self._check_staged_files(job_dir, entry_id, astuple(expected))
+            else:
+                self._check_staged_files(job_dir, entry_id, (expected.raw,))
+                if self.image_digest(expected.raw) != spread_digest:
+                    raise ValueError(f"Staged spread image has changed: {entry_id}")
             os.rename(prepared, target)
             return self._paths_for_page_dir(target)
 

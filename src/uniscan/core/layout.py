@@ -168,6 +168,88 @@ def _is_binary_grayscale(image: np.ndarray) -> bool:
     return cv2.countNonZero(histogram) <= 2
 
 
+@dataclass(frozen=True, slots=True)
+class BookBody:
+    """Bounds of recurring print for alignment only. Never used as a crop."""
+
+    left: int
+    top: int
+    width: int
+    height: int
+    sheet: ContentBox
+
+
+def measure_book_body(image: np.ndarray) -> BookBody | None:
+    """Estimate a substantial portrait text block while ignoring isolated marks."""
+    gray = _gray(image)
+    h, w = gray.shape
+    if not 1.05 < h / w < 2.2 or w < 96:
+        return None
+    ink = gray < 160
+    if not 0.012 < np.mean(ink) < 0.33:
+        return None
+    # Rows of print must contain more than a few strokes. Ignore isolated
+    # rules, gutter lines and folios when estimating the main column bounds.
+    rows = ink.sum(axis=1)
+    active = (rows > 0.065 * w) & (rows < 0.65 * w)
+    if active.sum() < 0.08 * h:
+        return None
+    cols = np.count_nonzero(ink[active], axis=0)
+    xs = np.flatnonzero((cols >= max(3, 0.018 * h)) & (cols < 0.8 * active.sum()))
+    ys = np.flatnonzero(active)
+    if not xs.size or not ys.size:
+        return None
+    # Large internal gaps usually mark a title, plate or a separate imprint.
+    # These pages must keep their own proportions.
+    if np.diff(ys).max(initial=0) > 0.19 * h:
+        return None
+    # Trim a small fraction of outliers from the estimate, never the pixels.
+    left, right = np.percentile(xs, [1, 99]).round().astype(int)
+    top, bottom = np.percentile(ys, [1, 99]).round().astype(int)
+    if right - left < 0.50 * w or bottom - top < 0.40 * h:
+        return None
+    return BookBody(
+        int(left), int(top), int(right - left + 1), int(bottom - top + 1), _book_box(image)
+    )
+
+
+def book_layout_profiles(
+    bodies: list[BookBody | None], method: str, margin_mm: float
+) -> list[tuple[float, float] | None]:
+    """Share a printable width and top reference across comparable leaves."""
+    profiles: list[tuple[float, float] | None] = [None] * len(bodies)
+    if method not in _PAGE_SIZE_MM:
+        return profiles
+    w, h = _PAGE_SIZE_MM[method]
+    if min(w, h) <= 2 * margin_mm:
+        return profiles
+    ratio = (h - 2 * margin_mm) / (w - 2 * margin_mm)
+    # Full-sheet fitting sets the ceiling. A single tiny or oversized block
+    # must not determine the scale for an entire volume.
+    limits = {
+        i: min(b.width / b.sheet.width, b.width * ratio / b.sheet.height)
+        for i, b in enumerate(bodies)
+        if b is not None
+    }
+    if len(limits) < 2:
+        return profiles
+    median = float(np.median(list(limits.values())))
+    common = {i: limit for i, limit in limits.items() if 0.83 * median <= limit <= 1.17 * median}
+    if len(common) < 2:
+        return profiles
+    # Leave slack for centring and notes. With just two leaves both must fit.
+    target = float(np.percentile(list(common.values()), 15 if len(common) > 4 else 0))
+    tops = [
+        (1 - min(target, common[i]) * b.height / (b.width * ratio)) / 2
+        for i, b in enumerate(bodies)
+        if b is not None and i in common
+    ]
+    top = float(np.clip(np.median(tops), 0.0, 0.35))
+    for i in common:
+        profiles[i] = (target, top)
+    return profiles
+
+
 def layout_document_page(
     image: np.ndarray,
     *,
@@ -178,6 +260,7 @@ def layout_document_page(
     vertical_alignment: str = "center",
     max_pixels: int = DEFAULT_MAX_LAYOUT_PIXELS,
     preserve_marks: bool = False,
+    book_profile: tuple[float, float] | None = None,
 ) -> tuple[np.ndarray, PageLayoutDiagnostics]:
     """Place detected content on a standard page with reproducible margins and alignment."""
     normalized = method.strip().lower()
@@ -242,10 +325,20 @@ def layout_document_page(
         available_width / (2 * max(cx, width - cx)),
         available_height / (2 * max(cy, height - cy)),
     )
+    body = measure_book_body(image) if preserve_marks and book_profile is not None else None
+    if body is not None and book_profile is not None:
+        # A note may require moving the block away from the nominal centre.
+        # Fit the whole non-white sheet before clamping offsets below.
+        scale = min(
+            available_width * book_profile[0] / body.width,
+            available_width / width,
+            available_height / height,
+        )
+        content_reason = "book_matched"
     resized_width = max(1, int(round(crop.shape[1] * scale)))
     resized_height = max(1, int(round(crop.shape[0] * scale)))
     is_binary = _is_binary_grayscale(crop)
-    if is_binary:
+    if is_binary and not (preserve_marks and scale < 1):
         interpolation = cv2.INTER_NEAREST
     else:
         interpolation = cv2.INTER_CUBIC if scale > 1.0 else cv2.INTER_AREA
@@ -267,6 +360,23 @@ def layout_document_page(
             margin_px,
             min(round(target_height / 2 - cy * scale), target_height - margin_px - resized_height),
         )
+    if body is not None and book_profile is not None:
+        if horizontal_alignment == "center":
+            center = body.left - content_box.x + body.width / 2
+            x = margin_px + int(
+                np.clip(
+                    round(available_width / 2 - center * scale), 0, available_width - resized_width
+                )
+            )
+        if vertical_alignment == "center":
+            top = body.top - content_box.y
+            y = margin_px + int(
+                np.clip(
+                    round(available_height * book_profile[1] - top * scale),
+                    0,
+                    available_height - resized_height,
+                )
+            )
     canvas[y : y + resized_height, x : x + resized_width] = resized
     return canvas, PageLayoutDiagnostics(
         method=normalized,

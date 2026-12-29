@@ -45,6 +45,12 @@ Record Windows version, artifact SHA-256, camera model, and operator in the rele
 - [ ] Move a corner, let processing finish, rotate the page and undo the rotation. Check the
       source image and crop. Reset the boundary stage to automatic and inspect the recovered proposal.
 - [ ] In Spread, move the seam and create two pages. Verify both halves and their order.
+- [ ] Restart, select a half and restore the original spread. Check both edges and the seam.
+      Repeat with an automatic split. Verify a wide table with a misleading gap stays whole.
+- [ ] In both PDF and PNG export, open a flagged page with **Compare and edit**. Check
+      **F8** at narrow window widths. Retry with **Export anyway…** and verify page order.
+- [ ] Import a test PDF, restart and try exporting over the input. Verify the input hash
+      is unchanged. Choose `draft.v2` and confirm that `draft.v2.pdf` leaves `draft.pdf` intact.
 - [ ] Edit the top, middle and bottom page-wave curves and switch pages. Return to the first
       page, compare its input and output, then restart and inspect the saved result.
 - [ ] Change a processing control and check that export pauses while the edit is pending.

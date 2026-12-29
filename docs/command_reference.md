@@ -122,10 +122,15 @@ avoid inherently ambiguous 180-degree text-direction guesses.
 
 `--mode book` adjusts paper tone, whitens likely binding and backing strips and defaults
 to A5 (148 × 210 mm). Use `--page-layout none` to skip fixed-size placement.
-With a fixed sheet, Book estimates the centre of the printed block but fits all remaining
-marks into the available area. Faint or isolated marks can leave extra white space.
+On fixed sheets, Book measures the printed blocks of comparable pages in the batch
+before placing them at a shared scale and top position. Their layout reason is
+`book_matched`. The scale is limited by the space needed for all remaining marks.
+Sparse pages and unusual layouts can be placed individually. In automatic Book dewarping,
+a sufficiently clear table grid can guide a bounded correction of curved rules.
 Detection, splitting, geometry and lighting are independent options. Add `--detect --two-page`
 for spread photographs. Verify ambiguous seams, printed rules and notes against the originals.
+For the same automatic settings as **Add book**, use
+`--detect --two-page --orientation auto --deskew hybrid --dewarp auto --shadow auto --mode book`.
 
 `--mode clean-text` estimates local paper brightness and adjusts the tone of the ink. It
 can leave a clean page or photograph unchanged. Distinct coloured marks are blended back.
@@ -173,10 +178,19 @@ this version for consumers. Each run includes the following information.
 - per-page and per-stage durations;
 - stage-cache hits and aggregate cache statistics.
 
+Inspect `reviewReasons` for `ambiguous_spread` (kept whole), `possible_content_loss`
+(strokes may have faded during cleanup) and `residual_binding` (a dark edge may remain).
+These warnings do not stop a headless conversion. A page can have more than one warning.
+
 Reports include local paths and may therefore contain sensitive filenames. Treat them like the
 documents they describe.
 
 ## Atomic output and concurrent writers
+
+Choose a separate output PDF ending in `.pdf`. The CLI protects inputs to the current
+conversion and can replace existing output files without confirmation. The Qt editor checks
+new imports against a local registry of source paths and file identities in
+`imported_sources.json` in the state directory. Older sessions can lack source records.
 
 Direct PDF/image exports are staged and atomically replaced. A batch conversion stages its PDF,
 optional image directory, and report as one recoverable transaction:

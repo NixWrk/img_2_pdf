@@ -35,8 +35,11 @@ geometry, lighting, cleanup and layout; document export.
   delivered capabilities of this redesign.
 - Recovery exists; explicit project Open/Save As remains a separate unimplemented feature.
 - Qt recipe and pending split-position edits support session-only per-page Undo, including
-  explicit discard. Up to 50 edits are retained; source replacement, deletion and completed
-  splitting are not undone. Persisted drafts recover across restart; Undo history does not.
+  explicit discard. Up to 50 edits are retained. Source replacement and deletion cannot
+  be undone. Saved drafts and original spread frames survive restart. Undo history is temporary.
+- When a table and a spread are hard to distinguish, keep the page intact for review.
+  Offer comparison and correction or explicit export with quality warnings.
+  Never let that choice bypass a pending edit, recovery error or protected original.
 - Failed camera publication retains captured frames in memory for retry or explicit discard.
   Clipboard import remains independent of retake. Pending frames cannot be redirected to a
   different page and closing requires an explicit discard decision; crash recovery is not provided.

@@ -28,6 +28,7 @@ from uniscan.core.processing import (
 )
 from uniscan.storage import PagePaths, PageStore
 from uniscan.io.atomic import replace_staged
+from uniscan.session.spread_source import SpreadSource, spread_sources
 
 
 CROP_STATE_NONE = "none"
@@ -92,6 +93,7 @@ class ProcessingRecipe:
     page_layout: str
     page_dpi: int
     page_margin_mm: float
+    book_profile: tuple[float, float] | None = field(default=None, kw_only=True)
     horizontal_alignment: str
     vertical_alignment: str
     lighting_diagnostics: bool
@@ -143,6 +145,7 @@ class ProcessingRecipe:
             page_layout=request.page_layout,
             page_dpi=request.page_dpi,
             page_margin_mm=request.page_margin_mm,
+            book_profile=request.book_profile,
             horizontal_alignment=request.horizontal_alignment,
             vertical_alignment=request.vertical_alignment,
             lighting_diagnostics=request.lighting_diagnostics,
@@ -189,6 +192,7 @@ class ProcessingRecipe:
             page_layout=self.page_layout,
             page_dpi=self.page_dpi,
             page_margin_mm=self.page_margin_mm,
+            book_profile=self.book_profile,
             horizontal_alignment=self.horizontal_alignment,
             vertical_alignment=self.vertical_alignment,
             lighting_diagnostics=self.lighting_diagnostics,
@@ -256,6 +260,17 @@ class ProcessingRecipe:
             raise ValueError("Processing recipe DPI is invalid.")
         if type(recipe.full_source_confirmed) is not bool:
             raise ValueError("Processing recipe full_source_confirmed must be a boolean.")
+        if recipe.book_profile is not None:
+            profile = recipe.book_profile
+            if not (
+                isinstance(profile, (list, tuple))
+                and len(profile) == 2
+                and all(type(value) in (float, int) for value in profile)
+                and 0 < profile[0] <= 1
+                and 0 <= profile[1] <= 1
+            ):
+                raise ValueError("Invalid book layout profile.")
+            object.__setattr__(recipe, "book_profile", tuple(profile))
         if recipe.perspective_points is not None:
             try:
                 points = np.asarray(recipe.perspective_points, dtype=np.float64).reshape(4, 2)
@@ -372,6 +387,7 @@ class CaptureEntry:
     selected: bool = False
     revision: int = field(default=0, repr=False)
     entry_id: str = field(default_factory=lambda: uuid4().hex)
+    spread_sources: tuple[SpreadSource, ...] = field(default=(), kw_only=True, repr=False)
 
     @property
     def recovery_recipe(self) -> ProcessingRecipe | None:
@@ -539,6 +555,7 @@ class CaptureEntry:
             self.entry_id,
             raw_image=raw_image,
         )
+        self.spread_sources = ()
         if self.committed_processing is not None:
             self._standalone_fingerprint = self.committed_processing.current_fingerprint
         self.committed_processing = None
@@ -583,6 +600,7 @@ class CaptureSession:
         self._quarantined_entries: list[dict[str, object]] = []
         self._quarantine_reasons: dict[str, str] = {}
         self._document_order: list[str] = []
+        self._pinned_ids: set[str] = set()
         self.restore_warnings: list[str] = []
 
     @property
@@ -651,16 +669,47 @@ class CaptureSession:
             self._document_order.append(entry.entry_id)
 
     @contextmanager
-    def edit_reading_order(self):
+    def edit_reading_order(self, *, retain: Iterable[str] = ()):
         """Roll back structural edits to both visible rows and unavailable page slots."""
         entries = self._entries.copy()
         order = self._document_order.copy()
+        pinned = self._pinned_ids
+        self._pinned_ids = pinned.union(retain)
         try:
             yield
         except Exception:
             self._entries[:] = entries
             self._document_order[:] = order
             raise
+        finally:
+            self._pinned_ids = pinned
+
+    def spread_siblings(self, entry: CaptureEntry) -> list[CaptureEntry]:
+        """Only live members of this exact split, in their current reading order."""
+        if not entry.spread_sources:
+            return []
+        source = entry.spread_sources[0]
+        members = dict(source.children)
+        unavailable = set(self.quarantined_entry_ids)
+        if self._find_index(source.entry_id) is not None or unavailable.intersection(
+            members.keys() | {source.entry_id}
+        ):
+            return []
+        siblings = []
+        for page in self._entries:
+            if not page.spread_sources:
+                continue  # A retake can keep the old ID but is an independent page.
+            if page.entry_id in members and page.spread_sources == entry.spread_sources:
+                siblings.append(page)
+            elif any(parent.entry_id == source.entry_id for parent in page.spread_sources):
+                return []  # Resolve nested splits before restoring their parent.
+        if any(
+            parent.entry_id == source.entry_id
+            for item in self._quarantined_entries
+            for parent in spread_sources(item)
+        ):
+            return []
+        return siblings
 
     def _sync_document_order(self) -> None:
         """Apply visible-page ordering while retaining quarantined page slots."""
@@ -873,6 +922,8 @@ class CaptureSession:
             original_image=original_image,
             current_image=original_image if current_image is None else current_image,
         )
+        if raw_image is not None:
+            entry.spread_sources = ()
         entry.dewarp_control_points = None
         entry.dewarp_control_curves = None
         entry.committed_processing = None
@@ -909,14 +960,24 @@ class CaptureSession:
         document_positions = {
             entry_id: index for index, entry_id in enumerate(self._document_order)
         }
+        # A v6 reader would discard the provenance and prune the hidden originals.
+        source_ids = {source.entry_id for entry in self._entries for source in entry.spread_sources}
+        source_ids.update(
+            source.entry_id for item in self._quarantined_entries for source in spread_sources(item)
+        )
         payload = {
-            "schemaVersion": 6,
+            "schemaVersion": 7 if source_ids else 6,
             **({"applicationDraftsRequired": True} if self.requires_application_drafts else {}),
             "sessionDir": str(self.store.session_dir.resolve()),
             "entries": [
                 {
                     "entryId": entry.entry_id,
                     "documentPosition": document_positions[entry.entry_id],
+                    **(
+                        {"spreadSources": [s.to_payload() for s in entry.spread_sources]}
+                        if entry.spread_sources
+                        else {}
+                    ),
                     "name": entry.name,
                     "selected": entry.selected,
                     "cropState": entry.crop_state,
@@ -1008,6 +1069,8 @@ class CaptureSession:
         protected_ids = {
             *[entry.entry_id for entry in self._entries],
             *self.quarantined_entry_ids,
+            *source_ids,
+            *self._pinned_ids,
         }
         self.store.prune_pages(protected_ids)
         return manifest_path
@@ -1113,7 +1176,7 @@ class CaptureSession:
         manifest_version = payload.get("schemaVersion")
         if (
             type(manifest_version) is not int
-            or manifest_version not in {1, 2, 3, 4, 5, 6}
+            or manifest_version not in {1, 2, 3, 4, 5, 6, 7}
             or not isinstance(payload.get("entries"), list)
         ):
             raise ValueError(f"Unsupported session manifest: {manifest_path}")
@@ -1156,6 +1219,9 @@ class CaptureSession:
                     raise ValueError("invalid entry id")
                 if entry_id in seen_ids:
                     raise ValueError("duplicate entry id")
+                # Validate before claiming the ID. An unidentifiable archived
+                # source must never be pruned by a partial restore.
+                sources = spread_sources(item)
                 # Claim the id before touching its assets.  A malformed duplicate
                 # must never be allowed to shadow or delete the first page.
                 seen_ids.add(entry_id)
@@ -1248,6 +1314,7 @@ class CaptureSession:
                     dewarp_control_curves=control_curves,
                     selected=bool(item.get("selected", False)),
                     entry_id=entry_id,
+                    spread_sources=sources,
                 )
                 session._restore_processing(
                     entry,

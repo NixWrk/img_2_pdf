@@ -15,6 +15,9 @@ the candidate gutter. Confidence is then derived from three checks:
 If the resulting confidence falls below ``min_confidence`` the detector
 returns ``None`` and the caller decides whether to fall back to a naive
 midpoint split.
+
+A high score locates a possible seam. Automatic splitting also checks that
+the seam is distinguishable from printed rules on a single sheet.
 """
 
 from __future__ import annotations
@@ -24,6 +27,8 @@ from typing import Literal
 
 import cv2
 import numpy as np
+
+from .boundary_review import AMBIGUOUS_SPREAD_REASON
 
 
 @dataclass(slots=True, frozen=True)
@@ -196,6 +201,50 @@ def detect_spread_gutter(
     )
 
 
+def _ambiguous_gutter(image: np.ndarray, candidate: GutterCandidate) -> bool:
+    """Veto an unsafe cut without moving the seam or discarding its score."""
+    height, width = image.shape[:2]
+    if height < 64:
+        return False
+    x = candidate.x
+    if not 0.35 * width <= x <= 0.65 * width or candidate.edge_score < 0.30:
+        return True
+
+    # Look across the seam itself. Two tables on facing pages can have
+    # aligned rows, but their rules stop short of the binding on each side.
+    # Allow a small slope in a photographed grid without joining gaps in x.
+    left = width // 4
+    inset = height // 25
+    # On a crop tightly fitted to a table, the first and last rules may
+    # coincide with the image boundaries.
+    gray = _to_gray(image[:, left : width - left])
+    step = max(1, max(gray.shape) // 300)
+    paper = float(np.percentile(gray[::step, ::step], 75))
+    dark = (gray < paper - 45).astype(np.uint8)
+    radius = round(width * 0.08)
+    strip = dark[:, x - left - radius : x - left + radius]
+    reach = min(round(width * 0.01), height // 40) | 1
+    across = cv2.dilate(strip, np.ones((reach, 1), np.uint8)).mean(axis=1) >= 0.98
+    # Broad backing above or below the book is not a printed line.
+    start, end = np.flatnonzero(np.diff(np.r_[False, across, False])).reshape(-1, 2).T
+    rules = start[end - start <= reach + height * 0.02]
+    if len(rules) >= 3 and rules[-1] - rules[0] >= height * 0.10:
+        return True
+
+    # Separate, similarly substantial vertical bands are competing seams.
+    # Compare widths too, so a fine rule beside a broad spine is harmless.
+    solid = dark[inset:-inset].mean(axis=0) >= 0.75
+    bands = np.flatnonzero(np.diff(np.r_[False, solid, False])).reshape(-1, 2)
+    if len(bands) >= 2:
+        start, end = bands.T
+        distance = np.maximum(start + left - x, x - left - end)
+        sizes = end - start
+        near = sizes[distance <= 0.015 * width]
+        if near.size and np.any((distance > 0.04 * width) & (sizes >= 0.6 * near.max())):
+            return True
+    return candidate.confidence < 0.65
+
+
 def split_spread_accurate(
     image: np.ndarray,
     *,
@@ -207,6 +256,7 @@ def split_spread_accurate(
     """Split a two-page spread at the detected gutter.
 
     Falls back according to ``fallback`` if no confident gutter is found.
+    An ambiguous seam always leaves the image whole.
     """
     return list(
         split_spread_analyzed(
@@ -235,6 +285,8 @@ def split_spread_analyzed(
         min_confidence=min_confidence,
     )
     if candidate is not None:
+        if _ambiguous_gutter(image, candidate):
+            return SpreadSplitResult((image,), candidate, AMBIGUOUS_SPREAD_REASON)
         cut = candidate.x
     elif fallback == "none":
         return SpreadSplitResult((image,), None, "no_confident_gutter")

@@ -1,13 +1,8 @@
 # UniScan
 
-[Download Book edition v0.2.3 for Windows x64](https://github.com/NixWrk/img_2_pdf/releases/download/v0.2.3/uniscan-0.2.3-windows-x64.zip) · [SHA-256](https://github.com/NixWrk/img_2_pdf/releases/download/v0.2.3/uniscan-0.2.3-windows-x64.zip.sha256) · [Release notes](https://github.com/NixWrk/img_2_pdf/releases/tag/v0.2.3)
-
-**Unsigned prerelease for testing.** Windows SmartScreen may show a warning.
-Clean-PC and physical camera checks are pending.
-
 UniScan Book edition turns photos, scans and PDFs into a book with consistent margins.
-It separates facing pages, straightens the text and lightens shadows near the binding.
-Processing runs locally. Compare the result with the original before exporting a PDF or PNGs.
+It separates clear spreads, aligns similar pages and lightens shadows near the binding.
+Processing runs locally. Compare flagged pages with their originals before exporting a PDF or PNGs.
 
 ![UniScan comparing a photographed book leaf with the finished A5 page](docs/images/book-workspace.png)
 
@@ -15,30 +10,52 @@ In this example, the pencil notes, red underline and library stamp remain visibl
 
 ## Start UniScan
 
-**Windows portable.** Extract the entire Windows x64 ZIP into a new folder and open
-`uniscan.exe`. The portable build includes Python, Qt and the processing models.
-**File → About UniScan…** identifies the Qt Book edition and shows the path in use.
-If a shortcut opens the earlier interface, check which copy it targets.
+**Current development version (0.3.0).** On Windows, install Python 3.11 or later and
+open `run_uniscan.cmd` from this checkout. See [running from source](#run-book-edition-from-source)
+for other platforms. **File → About UniScan…** identifies the Qt Book edition, version and path.
+If a shortcut opens an earlier interface, check which copy it targets.
+
+**Earlier Windows x64 prerelease.** The [unsigned v0.2.3 ZIP](https://github.com/NixWrk/img_2_pdf/releases/tag/v0.2.3)
+predates spread recovery, the review dialog and new export safeguards. If using that build,
+extract the entire archive and run `uniscan.exe`. Save to a **separate output folder** with
+an explicit `.pdf` extension. Windows SmartScreen may show a warning.
 
 ![Book edition start screen with Add files, Add book, Add folder and Camera](docs/images/book-start.png)
 
 ## Prepare a book
 
 Choose **Add book** on the start screen or **File → Add book…** (`Ctrl+Shift+B`).
-Choose scans or PDFs in reading order. UniScan separates detected spreads into left and right
-pages and processes the new pages even if ordinary automatic import is off. Existing pages
-keep their settings. For a manual split, use ordinary **Add files**, then **Correct page →
-Spread**.
+Choose scans or PDFs in reading order. Add the book in one batch for a consistent scale.
+UniScan processes the new pages even if ordinary automatic import is off. Existing pages
+keep their settings. When a table might be mistaken for a spread, UniScan keeps the image
+whole and flags it for review. To split it manually, use **Correct page → Spread**.
 
-**Book** lightens uneven paper, clears likely binding strips and centres a substantial
-print block while keeping outlying marks inside a white margin. The default sheet is A5
+**Book** lightens uneven paper, clears likely binding strips and straightens curved table
+lines when it can reliably follow the grid. It measures the print on comparable pages,
+then aligns their scale and top edge. A margin note can make the print smaller on that
+page so it fits. Covers and sparse pages can keep a different scale. The default sheet is A5
 with at least 10 mm on each side at 300 DPI. For pages already in the editor, choose
 **Book** under **Appearance** and use **Apply to all…**. This keeps any fixed size and
 custom margins. Change the paper or return to **Keep source** under **Correct page → Layout**.
 
-Review the seam, stamps, handwriting and page numbers in **Compare** before export.
-After a split the comparison starts with each leaf. Keep the original spread for checking
-the seam or splitting it again. For a page with a decorated border, try **Natural**.
+After a split, **Compare** shows each leaf. Select either half and choose **File → Restore
+original spread…** to bring back the full frame, even after restarting. Confirming replaces
+the listed pages and discards their edits. Older splits without a saved original require
+reimporting the source.
+
+## Check the book before export
+
+![The export dialog lists five pages to inspect and explains the dark corner on page 19](docs/images/book-review.png)
+
+**Review warnings…** lists suspect edges, possible lost strokes and ambiguous spreads.
+**F8** jumps to the next problem. Both PDF and PNG export show the list if warnings remain.
+Select a page and choose **Compare and edit** to inspect it, or **Export anyway…** to
+accept the quality warnings. Pending edits and unverifiable results still require attention.
+
+Check faint handwriting, stamps, the seam and page numbers at full size even on unflagged
+pages. Automatic checks can miss fine marks. For a decorated border, try **Natural**.
+Keep the original files. The editor records newly imported file paths locally and blocks
+export over those originals. Imports from older versions may lack that protection.
 
 ## Make a document
 
@@ -99,7 +116,8 @@ python -m uniscan
 .\run_uniscan.cmd convert --input scans --output document.pdf
 ```
 
-This writes a lossless PDF and a JSON report beside it. Add `--detect` to find page edges,
+This writes a lossless PDF and a JSON report beside it. Use a separate output path ending in
+`.pdf`. The CLI can replace previous outputs without prompting. Add `--detect` to find page edges,
 `--mode clean-text` for uneven paper and printed text, or `--pdf-jpeg-quality 85` for a smaller
 PDF. Use `--images-dir pages` to also save the individual images.
 
@@ -109,7 +127,8 @@ For a scanned book with a mixture of single pages and spreads, run
 .\run_uniscan.cmd convert --input scans --output book.pdf --detect --two-page --orientation auto --deskew hybrid --dewarp auto --shadow auto --mode book
 ```
 
-Add `--page-layout none` for cleanup without a fixed sheet, or choose `a4` or `letter`.
+This uses the automatic **Add book** settings. Check the report for pages marked
+`needsReview`. Add `--page-layout none` for cleanup without a fixed sheet, or choose `a4` or `letter`.
 
 ## Reference
 

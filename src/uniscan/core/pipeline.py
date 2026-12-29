@@ -14,6 +14,7 @@ import img2pdf
 import numpy as np
 
 from uniscan.core.boundary_review import (
+    AMBIGUOUS_SPREAD_REASON,
     CONTENT_OUTSIDE_BOUNDARY_REASON,
     assess_boundary_review,
     crop_excludes_content,
@@ -115,10 +116,10 @@ def _boundary_review_fields(
     *,
     options: PipelineOptions,
     detected: bool,
-    unsafe_crop: bool = False,
+    rejection: str | None = None,
 ) -> dict[str, object]:
-    if unsafe_crop:
-        return {"needs_review": True, "review_reasons": (CONTENT_OUTSIDE_BOUNDARY_REASON,)}
+    if rejection:
+        return {"needs_review": True, "review_reasons": (rejection,)}
     diagnostics = assess_boundary_review(
         image,
         detection_enabled=options.detect_document,
@@ -185,14 +186,19 @@ def _augment_overlay_contour(scan_output, raw_image: np.ndarray) -> np.ndarray |
 def _spread_behind_partial_crop(
     source: np.ndarray, contour: np.ndarray
 ) -> SpreadSplitResult | None:
-    """A strong spine can make one leaf look like the entire document."""
+    """A detector may have found just one leaf or even a single table cell."""
     height, width = source.shape[:2]
     if width < 1.3 * height:
         return None
     x, _, w, h = cv2.boundingRect(np.asarray(contour, np.float32))
-    if not (0.30 * width <= w <= 0.70 * width and h >= 0.65 * height):
+    if w > 0.70 * width:
         return None
     spread = split_spread_analyzed(source, min_confidence=0.75)
+    if spread.reason == AMBIGUOUS_SPREAD_REASON:
+        return spread
+    # Only a page-sized crop can corroborate an actual split.
+    if w < 0.30 * width or h < 0.65 * height:
+        return None
     seam = spread.candidate
     if seam is None or seam.edge_score < 0.65:
         return None
@@ -292,7 +298,7 @@ def process_loaded_items(
         _check_cancelled(cancel_cb)
 
         fallback_reason = None
-        unsafe_crop = False
+        rejection = None
         source_spread = None
         if options.detect_document:
             scan_output = scan_with_document_detector(
@@ -322,11 +328,14 @@ def process_loaded_items(
                 if options.two_page_mode and not pre_split_rotation:
                     source_spread = _spread_behind_partial_crop(image, scan_output.contour)
                 if source_spread is not None:
-                    fallback_reason = "detected boundary covers only one side of the spread"
+                    fallback_reason = (
+                        AMBIGUOUS_SPREAD_REASON
+                        if source_spread.reason == AMBIGUOUS_SPREAD_REASON
+                        else "detected boundary covers only one side of the spread"
+                    )
                 elif crop_excludes_content(image, scan_output.contour):
-                    unsafe_crop = True
-                    fallback_reason = CONTENT_OUTSIDE_BOUNDARY_REASON
-                if source_spread is not None or unsafe_crop:
+                    rejection = fallback_reason = CONTENT_OUTSIDE_BOUNDARY_REASON
+                if source_spread is not None or rejection:
                     if options.strict_detect:
                         raise RuntimeError(
                             f"Document detection failed for {name}: {fallback_reason}"
@@ -414,12 +423,7 @@ def process_loaded_items(
         spread_input = oriented_warped
         raw_split_input = oriented_raw
         embedded_landscape_crop = False
-        if (
-            options.two_page_mode
-            and not unsafe_crop
-            and source_aspect < 1.3
-            and warped_aspect < 1.3
-        ):
+        if options.two_page_mode and not rejection and source_aspect < 1.3 and warped_aspect < 1.3:
             content_box, content_confidence, _content_reason = detect_content_box(oriented_warped)
             content_aspect = content_box.width / max(1, content_box.height)
             content_area_ratio = (content_box.width * content_box.height) / max(
@@ -449,8 +453,8 @@ def process_loaded_items(
         if options.two_page_mode:
             if source_spread is not None:
                 spread = source_spread
-            elif unsafe_crop:
-                spread = SpreadSplitResult((oriented_raw,), None, CONTENT_OUTSIDE_BOUNDARY_REASON)
+            elif rejection:
+                spread = SpreadSplitResult((oriented_raw,), None, rejection)
             elif source_aspect < 1.3 and not trusted_landscape_crop and not embedded_landscape_crop:
                 spread = SpreadSplitResult(
                     (oriented_warped,),
@@ -552,11 +556,23 @@ def process_loaded_items(
                                 warped_half,
                                 options=options,
                                 detected=half_detected,
-                                unsafe_crop=unsafe_crop,
                             ),
                         )
                     )
             else:
+                if spread.reason == AMBIGUOUS_SPREAD_REASON:
+                    # The detected rectangle may itself be the table. Undo
+                    # both its pixels and its map, including embedded crops.
+                    rejection = fallback_reason = AMBIGUOUS_SPREAD_REASON
+                    if options.strict_detect:
+                        raise RuntimeError(
+                            f"Document detection failed for {name}: {fallback_reason}"
+                        )
+                    contour, detected = None, False
+                    oriented_warped = geometry_source = oriented_raw
+                    if geometry_was_resampled:
+                        whole_geometry_map = identity_backward_map((raw_width, raw_height))
+                    geometry_was_resampled = False
                 current = postprocess_fn(oriented_warped)
                 _check_cancelled(cancel_cb)
                 pages.append(
@@ -569,6 +585,7 @@ def process_loaded_items(
                         backend=backend,
                         detected=detected,
                         fallback_reason=fallback_reason,
+                        spread_confidence=spread.candidate.confidence if spread.candidate else 0.0,
                         spread_reason=spread.reason,
                         geometry_source=geometry_source,
                         geometry_map=whole_geometry_map,
@@ -577,7 +594,7 @@ def process_loaded_items(
                             oriented_warped,
                             options=options,
                             detected=detected,
-                            unsafe_crop=unsafe_crop,
+                            rejection=rejection,
                         ),
                     )
                 )
@@ -601,7 +618,7 @@ def process_loaded_items(
                         oriented_warped,
                         options=options,
                         detected=detected,
-                        unsafe_crop=unsafe_crop,
+                        rejection=rejection,
                     ),
                 )
             )

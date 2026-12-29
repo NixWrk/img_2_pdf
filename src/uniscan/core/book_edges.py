@@ -185,6 +185,38 @@ def _limit_solid_band(pixels: np.ndarray, edge: np.ndarray, step: int) -> np.nda
     return np.minimum(edge, np.where(different.any(axis=0), different.argmax(axis=0), depth))
 
 
+def _finish_corner(before: np.ndarray, after: np.ndarray, unit: float) -> None:
+    """Resolve the tiny wedge where two independently fitted backing edges meet."""
+    side = round(unit * 14)
+    if side < 48:
+        return
+    before = before[:side, :side]
+    target = after[:side, :side]
+    gray = cv2.cvtColor(target, cv2.COLOR_BGR2GRAY) if target.ndim == 3 else target
+    removed = (gray == 255) & (before < 135)
+    if removed.sum() < unit**2:
+        return
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((gray < 160).astype(np.uint8))
+    for label, (x, y, w, h, area) in enumerate(stats[1:], 1):
+        if not (
+            0.7 * unit < min(w, h) <= max(w, h) < 3 * unit
+            and max(x, y) < 8 * unit
+            and 0.30 < area / (w * h) < 0.77
+        ):
+            continue
+        # A detached dot, marginal note or stamp must not be interpreted
+        # as backing. Require dark support already removed on BOTH sides.
+        region = labels == label
+        reach = max(2, round(unit / 4))
+        above = np.roll(region, -reach, axis=0) & ~region
+        left = np.roll(region, -reach, axis=1) & ~region
+        if min(x, y) < reach or not all(removed[edge].mean() > 0.65 for edge in (above, left)):
+            continue
+        if target.ndim == 3 and np.percentile(np.ptp(target[region], axis=1), 95) > 45:
+            continue
+        target[region] = 255
+
+
 def clean_book_edges(image: np.ndarray, *, source: np.ndarray | None = None) -> np.ndarray:
     """Whiten confident outside bands on an 8-bit grayscale or BGR book page."""
     if (
@@ -213,4 +245,6 @@ def clean_book_edges(image: np.ndarray, *, source: np.ndarray | None = None) -> 
             edge = np.maximum(edge, _backing_edge(original, strip, limit, unit))
         target = np.rot90(result, side)[: edge.max()]
         target[np.arange(len(target))[:, None] < edge] = 255
+    for side in range(4):
+        _finish_corner(np.rot90(gray, side), np.rot90(result, side), unit)
     return result

@@ -4,6 +4,23 @@ All notable changes to UniScan are documented here. The project follows Semantic
 
 ## [Unreleased]
 
+### Added
+
+- Restore a full original spread after splitting, including after reopening the session.
+- Review flagged pages before both types of export, with a choice to compare and edit
+  or proceed with the quality warnings. Uncommitted edits still block export.
+- Match printed blocks across comparable book pages, straighten confidently detected
+  curved table rules and flag possible lost strokes and remaining binding shadows.
+
+### Fixed
+
+- Preserve the selected PDF filename, confirm the final destination and protect registered
+  imported originals against replacement. A dotted name such as `draft.v2` becomes
+  `draft.v2.pdf` in the Qt save dialog.
+- Leave ambiguous tables and spreads intact for review. Keep weak pencil strokes on
+  textured paper and use the same automatic Book geometry for Qt and CLI.
+- Keep keyboard navigation to review issues available in compact windows.
+
 ## [0.2.3] - 2026-12-27
 
 ### Fixed

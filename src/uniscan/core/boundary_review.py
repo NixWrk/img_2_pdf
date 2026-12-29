@@ -12,6 +12,7 @@ LARGE_DARK_BORDER_REASON = "large_dark_border_region"
 BOUNDARY_NOT_DETECTED_REASON = "boundary_not_detected"
 EMPTY_OUTPUT_REASON = "empty_output"
 CONTENT_OUTSIDE_BOUNDARY_REASON = "content_outside_boundary"
+AMBIGUOUS_SPREAD_REASON = "ambiguous_spread"
 
 _MAX_ANALYSIS_DIMENSION = 900
 _MIN_COMPONENT_AREA_FRACTION = 0.003

@@ -58,11 +58,18 @@ For a small PDF select the sharing profile. Choose lossless for fine detail or f
 The editor saves completed changes automatically and pauses export while a draft needs attention.
 A5, A4 and Letter pages use the DPI selected when rendering the layout.
 
-Use **File → Add book…** (`Ctrl+Shift+B`) to split detected spreads and prepare the
-new pages for A5 with 10 mm margins. Review each seam against the source file. Check
-handwriting, stamps and page numbers in **Compare**. **Appearance → Book** also works
-on existing pages and respects their chosen paper size. Use **Natural** if cleanup
-affects a printed border. In the CLI, try `--mode book --two-page --detect`.
+Use **File → Add book…** (`Ctrl+Shift+B`) to split clear spreads and prepare the
+new pages for A5 with 10 mm margins. Add related pages together to align their print.
+Uncertain spreads stay whole for review. **File → Restore original spread…** restores a
+saved frame and replaces its listed halves, including their edits. **Appearance → Book**
+also works on existing pages and respects their chosen paper size.
+
+Check seams, handwriting, stamps and page numbers in **Compare**. Use **Natural** if
+cleanup affects a printed border. **F8** opens the next problem. Before PDF or PNG export,
+choose **Compare and edit** for a flagged page or **Export anyway…** to accept the
+warnings. Automatic checks can miss faint marks. Keep the originals and choose separate
+output paths. To use the same automatic settings in the CLI, add
+`--detect --two-page --orientation auto --deskew hybrid --dewarp auto --shadow auto --mode book`.
 
 ## Model backends
 

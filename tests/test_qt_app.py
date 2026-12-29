@@ -767,7 +767,10 @@ def test_export_issue_opens_hidden_page_and_split_undo_needs_no_processing(make_
     assert not controller.busy
     assert controller.pending_splits == {}
     assert controller.can_export
-    assert window.export_status.text() == "Ready to export"
+    # Undoing the split resolves the blocker but the other page still needs review.
+    assert controller.entry(ids[1]).needs_review
+    assert window.export_status.text() == "1 page needs review"
+    assert window.export_action.isEnabled()
 
 
 def test_clipboard_during_retake_adds_page_without_replacing_target(make_window, monkeypatch):
