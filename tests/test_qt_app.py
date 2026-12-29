@@ -373,7 +373,7 @@ def test_legacy_despeckle_draft_previews_and_retries_without_editing_on_open(
         ("Boundaries", (), ("Keep full source",), ()),
         ("Spread", ("Split position (%)",), ("Create two pages",), ()),
         ("Orientation", ("Orientation",), ("Rotate left", "Rotate right"), ()),
-        ("Page waves", (), (), ("Method",)),
+        ("Page waves", ("Method",), (), ()),
         ("Deskew", ("Angle (degrees)",), (), ("Method",)),
         (
             "Lighting",
@@ -565,6 +565,10 @@ def test_canvas_waves_dictionary_round_trips_through_real_recipe_and_worker(make
     assert controller.recipe(ids[0]).dewarp_model == model
     wait_until(lambda: window.before.image_size == (301, 201), window=window)
     assert window.before.dewarp_model == model
+    method = form_field(window.stage_form, "Method")
+    method.setCurrentIndex(method.findData("auto"))
+    assert controller.recipe(ids[0]).dewarp_method == "auto"
+    assert controller.recipe(ids[0]).dewarp_model is None
 
 
 def test_export_is_disabled_for_draft_and_reenabled_only_after_real_commit(make_window, tmp_path):

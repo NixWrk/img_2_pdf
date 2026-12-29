@@ -76,7 +76,7 @@ from .preprocess import (
 from uniscan.storage.stage_cache import ProcessingStageCache
 
 CancelCb = Callable[[], bool]
-PROCESSING_ALGORITHM_VERSION = 6
+PROCESSING_ALGORITHM_VERSION = 7
 _BASE_DEWARP_DOCUMENT = dewarp_document
 
 
@@ -319,6 +319,10 @@ def _layout_from_dict(payload: dict[str, object]) -> PageLayoutDiagnostics:
     _strict_int(diagnostics.target_width, field_name="layout target width")
     _strict_int(diagnostics.target_height, field_name="layout target height")
     _optional_reason(diagnostics.reason, field_name="layout reason")
+    if diagnostics.sampling not in ("source", "area", "cubic", "detail_upscale", "detail_reduce"):
+        raise ValueError("Invalid cached sampling mode.")
+    if diagnostics.effective_dpi is not None:
+        _strict_int(diagnostics.effective_dpi, field_name="effective DPI", minimum=1)
     return diagnostics
 
 
@@ -372,6 +376,8 @@ def _dewarp_from_dict(payload: dict[str, object]) -> DewarpDiagnostics:
     ):
         _finite_float(getattr(diagnostics, field_name), field_name=f"dewarp {field_name}")
     _optional_reason(diagnostics.reason, field_name="dewarp reason")
+    if diagnostics.binding_side not in (None, "left", "right"):
+        raise ValueError("Invalid cached binding side.")
     return diagnostics
 
 
@@ -847,7 +853,7 @@ def process_document_page(
             geometry_resample_count=geometry_resample_count,
             recipe_migration_reason=request.recipe_migration_reason,
             cache_hits=tuple(cache_hits),
-            book_warnings=warnings,
+            book_warnings=warnings + layout.warnings,
             table_aligned=ruled is not None,
         ),
     )

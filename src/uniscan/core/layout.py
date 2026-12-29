@@ -15,6 +15,7 @@ PAGE_LAYOUT_CHOICES = (PAGE_LAYOUT_NONE, PAGE_LAYOUT_A4, PAGE_LAYOUT_A5, PAGE_LA
 HORIZONTAL_ALIGNMENTS = ("left", "center", "right")
 VERTICAL_ALIGNMENTS = ("top", "center", "bottom")
 DEFAULT_MAX_LAYOUT_PIXELS = 150_000_000
+LOW_RESOLUTION_REASON = "low_source_resolution"
 
 _PAGE_SIZE_MM = {
     PAGE_LAYOUT_A4: (210.0, 297.0),
@@ -41,6 +42,46 @@ class PageLayoutDiagnostics:
     target_width: int = 0
     target_height: int = 0
     reason: str | None = None
+    sampling: str = "source"
+    effective_dpi: int | None = None
+
+    @property
+    def warnings(self) -> tuple[str, ...]:
+        if self.effective_dpi is not None and self.effective_dpi < 120 and self.scale > 1.8:
+            return (LOW_RESOLUTION_REASON,)
+        return ()
+
+
+def _sample_book(crop: np.ndarray, size: tuple[int, int], scale: float) -> tuple[np.ndarray, str]:
+    """Render a fixed sheet once. Never infer missing strokes or recolour notes."""
+    if size == (crop.shape[1], crop.shape[0]):
+        return crop, "source"
+    enlarging = scale > 1
+    output = cv2.resize(crop, size, interpolation=cv2.INTER_CUBIC if enlarging else cv2.INTER_AREA)
+    if 0.72 < scale < 1.65 or crop.dtype != np.uint8 or (crop.ndim == 3 and crop.shape[2] != 3):
+        return output, "cubic" if enlarging else "area"
+    # Work in overlapping stripes to bound the extra memory at high DPI.
+    # Enhance dark strokes only. Equal offsets preserve the colour of notes.
+    strength = 0.36 if enlarging else 0.55
+    cutoff = 12 if enlarging else 18
+    height = size[1]
+    previous = output[:0]
+    for y in range(0, height, 384):
+        end = min(y + 384, height)
+        region = np.concatenate((previous, output[y : end + 2]), axis=0)
+        offset = len(previous)
+        previous = output[max(0, end - 2) : end].copy()
+        gray = _gray(region)
+        blur = cv2.GaussianBlur(gray, (5, 5), 1.0)
+        detail = cv2.subtract(blur, gray)
+        # A mild boost after area reduction helps subpixel rules and pencil.
+        amount = np.minimum(cv2.convertScaleAbs(detail, alpha=strength), cutoff)
+        amount[detail < 4] = 0
+        amount = amount[offset : offset + end - y]
+        if output.ndim == 3:
+            amount = cv2.cvtColor(amount, cv2.COLOR_GRAY2BGR)
+        cv2.subtract(output[y:end], amount, dst=output[y:end])
+    return output, "detail_upscale" if enlarging else "detail_reduce"
 
 
 def _gray(image: np.ndarray) -> np.ndarray:
@@ -337,12 +378,14 @@ def layout_document_page(
         content_reason = "book_matched"
     resized_width = max(1, int(round(crop.shape[1] * scale)))
     resized_height = max(1, int(round(crop.shape[0] * scale)))
-    is_binary = _is_binary_grayscale(crop)
-    if is_binary and not (preserve_marks and scale < 1):
-        interpolation = cv2.INTER_NEAREST
+    sampling = "source"
+    if preserve_marks:
+        resized, sampling = _sample_book(crop, (resized_width, resized_height), scale)
     else:
         interpolation = cv2.INTER_CUBIC if scale > 1.0 else cv2.INTER_AREA
-    resized = cv2.resize(crop, (resized_width, resized_height), interpolation=interpolation)
+        if _is_binary_grayscale(crop):
+            interpolation = cv2.INTER_NEAREST
+        resized = cv2.resize(crop, (resized_width, resized_height), interpolation=interpolation)
 
     if image.ndim == 2:
         canvas = np.full((target_height, target_width), 255, dtype=image.dtype)
@@ -387,4 +430,6 @@ def layout_document_page(
         target_width=target_width,
         target_height=target_height,
         reason=content_reason,
+        sampling=sampling,
+        effective_dpi=max(1, round(dpi / scale)) if preserve_marks else None,
     )

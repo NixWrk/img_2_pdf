@@ -5408,7 +5408,7 @@ class UnifiedScanApp(
             guide_x = np.linspace(0.0, 1.0, 160, dtype=np.float32)
             for curve_index, curve in enumerate(state["curves"]):
                 points = curve["points"]
-                guide_y = interpolate_control_curve(points, guide_x)
+                guide_y = interpolate_control_curve(points, guide_x, extend=False)
                 guide_anchor = float(curve["anchor"])
                 coords: list[float] = []
                 for x_value, displacement in zip(guide_x, guide_y):
@@ -5563,6 +5563,7 @@ class UnifiedScanApp(
                     interpolate_control_curve(
                         curve["points"],
                         np.asarray([x_value], dtype=np.float32),
+                        extend=False,
                     )[0]
                 )
                 expected_y = float(state["offset_y"]) + (float(curve["anchor"]) + curve_y) * int(

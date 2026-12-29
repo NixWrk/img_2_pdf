@@ -463,7 +463,7 @@ class ImageCanvas(QWidget):
         height = self.image_size[1]
         candidates = []
         for index, (anchor, points) in enumerate(self._curves):
-            displacement = float(interpolate_control_curve(points, np.array([x]))[0])
+            displacement = float(interpolate_control_curve(points, np.array([x]), extend=False)[0])
             location = self._wave_position(anchor, (x, displacement))
             distance = abs(position.y() - location.y())
             if distance <= _HIT_RADIUS:
@@ -754,7 +754,7 @@ class ImageCanvas(QWidget):
             samples = np.linspace(0, 1, 160)
             for anchor, points in self._curves:
                 path = QPainterPath()
-                profile = interpolate_control_curve(points, samples)
+                profile = interpolate_control_curve(points, samples, extend=False)
                 path.moveTo(self._wave_position(anchor, (samples[0], float(profile[0]))))
                 for x, displacement in zip(samples[1:], profile[1:]):
                     path.lineTo(self._wave_position(anchor, (float(x), float(displacement))))

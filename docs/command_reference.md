@@ -127,6 +127,12 @@ before placing them at a shared scale and top position. Their layout reason is
 `book_matched`. The scale is limited by the space needed for all remaining marks.
 Sparse pages and unusual layouts can be placed individually. In automatic Book dewarping,
 a sufficiently clear table grid can guide a bounded correction of curved rules.
+The page report shows `bookSampling` and an approximate `effectiveSourceDpi` for the
+input to layout at its final print size. Fixed Book sheets use cubic enlargement or
+area reduction. At scales of 1.65× or above and 0.72× or below, a bounded contrast
+adjustment reinforces dark detail. Above 1.8× enlargement, sources below 120 effective
+DPI get a `low_source_resolution` warning. This estimates available pixels and does
+not measure focus or recover lost detail. Keep source bypasses this step.
 Detection, splitting, geometry and lighting are independent options. Add `--detect --two-page`
 for spread photographs. Verify ambiguous seams, printed rules and notes against the originals.
 For the same automatic settings as **Add book**, use
@@ -151,8 +157,10 @@ and have page-like proportions, so table columns and partial crops are rejected.
 `--dewarp textline` uses the built-in text-line geometry estimator and needs no optional model
 runtime. `--dewarp docscanner_l` runs the exact SHA-pinned external DocScanner-L ONNX graph when
 `UNISCAN_DOCSCANNER_MODEL` points to it. `--dewarp auto` is a conservative policy when explicitly
-selected: it tries text-line dewarp, measures whether geometry improved, and rejects harmful
-candidates. Bundled UVDoc is enabled in auto mode by default. The separate PaddleOCR fallback requires `--auto-dewarp-uvdoc`. The balanced
+selected. A one-sided correction needs at least six long lines distributed over the
+page and a measurable drop in their median curvature. The report records the accepted
+`bindingSide` as `left` or `right`. Otherwise the general text-line and UVDoc checks
+apply. Bundled UVDoc is enabled in auto mode by default. The separate PaddleOCR fallback requires `--auto-dewarp-uvdoc`. The balanced
 real-camera gate retains bundled UVDoc as the automatic neural default; DocScanner-L remains an
 explicit alternative. On the aspect-corrected full DIR300 benchmark, DvD led quality while
 DocScanner-L was the strongest exact ONNX production candidate. Lighting diagnostics

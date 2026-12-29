@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 
 from uniscan.application.document_workspace import needs_attention
 from uniscan.core.book_review import POSSIBLE_CONTENT_LOSS_REASON, RESIDUAL_BINDING_REASON
+from uniscan.core.layout import LOW_RESOLUTION_REASON
 from uniscan.core.boundary_review import (
     AMBIGUOUS_SPREAD_REASON,
     BOUNDARY_NOT_DETECTED_REASON,
@@ -26,7 +27,9 @@ from uniscan.core.boundary_review import (
 RECOVERY_NOTE = "Saved result could not be verified. Review the page and reprocess it."
 SPREAD_REASONS = {AMBIGUOUS_SPREAD_REASON, "spread_restored"}
 BOOK_REASONS = {RESIDUAL_BINDING_REASON, POSSIBLE_CONTENT_LOSS_REASON}
+LAYOUT_REASONS = {LOW_RESOLUTION_REASON}
 _REASONS = {
+    LOW_RESOLUTION_REASON: "Low resolution. Enlarging the page cannot restore missing strokes. Check fine text or rescan.",
     RESIDUAL_BINDING_REASON: "A dark strip or corner from the binding may remain at the page edge.",
     POSSIBLE_CONTENT_LOSS_REASON: "Cleanup may have faded or removed text or handwritten marks.",
     "spread_restored": "The original spread was restored. Keep it whole or adjust the split.",

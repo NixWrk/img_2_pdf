@@ -4,6 +4,12 @@ All notable changes to UniScan are documented here. The project follows Semantic
 
 ## [Unreleased]
 
+- Detect one-sided page curl from repeated printed lines in Automatic mode. Check
+  the rendered result for straighter lines and expose the method in the page editor.
+- Keep manual adjustments bounded beyond the outer guides and at the page edges.
+- Refine fine strokes during large changes of scale on fixed Book sheets. Report
+  source resolution, sampling and binding side, and flag low-resolution pages for review.
+
 ## [0.3.0] - 2026-12-30
 
 Unsigned Windows x64 prerelease for testing.

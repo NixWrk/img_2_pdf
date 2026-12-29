@@ -1628,6 +1628,7 @@ class ApplicationController:
                 diagnostics = replace(
                     diagnostics,
                     layout=layout,
+                    book_warnings=diagnostics.book_warnings + layout.warnings,
                     stage_durations_ms={**diagnostics.stage_durations_ms, "layout": elapsed},
                 )
                 prepare(snapshot, request, diagnostics, image)

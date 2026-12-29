@@ -17,6 +17,7 @@ from .geometry import (
     identity_backward_map,
     render_backward_map,
 )
+from .page_curl import detect_page_curl, line_error
 
 DEWARP_METHOD_NONE = "none"
 DEWARP_METHOD_AUTO = "auto"
@@ -66,6 +67,7 @@ class DewarpDiagnostics:
     aspect_change: float = 0.0
     duration_ms: float = 0.0
     reason: str | None = None
+    binding_side: str | None = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -113,8 +115,10 @@ def normalize_control_points(
 def interpolate_control_curve(
     control_points: tuple[tuple[float, float], ...] | list[tuple[float, float]],
     normalized_x: np.ndarray,
+    *,
+    extend: bool = True,
 ) -> np.ndarray:
-    """Shape-preserving cubic interpolation with cubic end continuation."""
+    """Interpolate a guide. Editors hold the end values outside observed points."""
     points = normalize_control_points(control_points)
     point_x = np.asarray([point[0] for point in points], dtype=np.float64)
     point_y = np.asarray([point[1] for point in points], dtype=np.float64)
@@ -165,6 +169,8 @@ def interpolate_control_curve(
     )
 
     targets = np.clip(np.asarray(normalized_x, dtype=np.float64), 0.0, 1.0)
+    if not extend:
+        targets = np.clip(targets, point_x[0], point_x[-1])
     target_shape = targets.shape
     targets = targets.reshape(-1)
     intervals = np.searchsorted(point_x, targets, side="right") - 1
@@ -612,7 +618,7 @@ def dewarp_model_backward_map(
     smooth_sigma = max(1.0, width / 180.0)
     profiles = []
     for _anchor, points in curves:
-        displacement = interpolate_control_curve(points, normalized_x) * height
+        displacement = interpolate_control_curve(points, normalized_x, extend=False) * height
         profiles.append(
             cv2.GaussianBlur(
                 displacement.reshape(1, -1),
@@ -640,6 +646,13 @@ def dewarp_model_backward_map(
                 + profile_array[curve_index + 1][None, :] * weights
             )
 
+    # Avoid pulling marginal notes out of the image when the first or last
+    # guide is displaced. Reject crossing guides before limiting the frame.
+    if np.any(np.diff(displacement_field, axis=0) <= -1.0):
+        raise ValueError("Manual dewarp curves fold over: vertical map steps must be positive.")
+    rows = np.arange(height, dtype=np.float32)[:, None]
+    bound = 0.65 * np.minimum(rows, height - 1 - rows)
+    np.clip(displacement_field, -bound, bound, out=displacement_field)
     map_x = np.broadcast_to(np.arange(width, dtype=np.float32), (height, width)).copy()
     map_y = displacement_field
     map_y += np.arange(height, dtype=np.float32)[:, None]
@@ -835,6 +848,16 @@ def _automatic_dewarp(
             textline_after,
             require_curvature_improvement=True,
         )
+        if rejection is None and before.line_count >= 6:
+            # A global curve can look better while making individual lines
+            # wavy. Verify the actual rendered rows before accepting it.
+            raw, _ = _resize_for_analysis(image)
+            result, _ = _resize_for_analysis(textline_candidate)
+            error, rows = line_error(_foreground_mask(_to_gray(raw)))
+            if rows >= 6:
+                updated, retained = line_error(_foreground_mask(_to_gray(result)))
+                if retained < 0.85 * rows or updated >= error - max(0.10, 0.06 * error):
+                    rejection = "lines_not_flatter"
         if rejection is None:
             textline_reason = None
         else:
@@ -941,6 +964,48 @@ def _automatic_dewarp(
     )
 
 
+def _binding_candidate(
+    image: np.ndarray, before: DewarpQualityMetrics, started: float
+) -> tuple[np.ndarray, DewarpDiagnostics] | None:
+    """Validate the rendered result independently of the fitted displacement."""
+    h, w = image.shape[:2]
+    if h * w > 24_000_000 or min(h, w) < 280 or not 0.94 < h / w < 2.35:
+        return None
+    preview, scale = _resize_for_analysis(image)
+    mask = _foreground_mask(_to_gray(preview))
+    curl = detect_page_curl(mask)
+    if curl is None:
+        return None
+    prior, count = line_error(mask)
+    if prior < 0.7:
+        return None
+    grid = curl.grid((w, h))
+    corrected = render_backward_map(image, grid)
+    check, _ = _resize_for_analysis(corrected)
+    remaining, retained = line_error(_foreground_mask(_to_gray(check)))
+    if retained < max(6, 0.85 * count) or remaining > prior * 0.88:
+        return None
+    # The old mean profile can hide opposite curvature at the top and bottom.
+    # Compare medians of individual line errors in the same source units.
+    before = replace(before, curvature_rms_px=round(prior / scale, 3))
+    after = replace(measure_dewarp_quality(corrected), curvature_rms_px=round(remaining / scale, 3))
+    if _candidate_rejection_reason(before, after, require_curvature_improvement=True):
+        return None
+    _record_backward_map(DEWARP_METHOD_TEXTLINE, grid)
+    peak = max(abs(curl.top).max(), abs(curl.bottom).max())
+    diagnostics = DewarpDiagnostics(
+        method=DEWARP_METHOD_AUTO,
+        applied=True,
+        selected_method=DEWARP_METHOD_TEXTLINE,
+        binding_side=curl.side,
+        line_count=curl.line_count,
+        max_displacement_px=round(float(peak / scale), 3),
+        curvature_rms_px=before.curvature_rms_px,
+        reason="binding_curl_" + curl.side,
+    )
+    return corrected, _quality_diagnostics(diagnostics, before=before, after=after, started=started)
+
+
 def dewarp_document(
     image: np.ndarray,
     *,
@@ -957,6 +1022,10 @@ def dewarp_document(
         return image, DewarpDiagnostics(method=normalized, applied=False, reason="disabled")
     before = measure_dewarp_quality(image)
     if normalized == DEWARP_METHOD_AUTO:
+        if model is None:
+            binding = _binding_candidate(image, before, started)
+            if binding is not None:
+                return binding
         corrected, diagnostics, after = _automatic_dewarp(
             image,
             before=before,
@@ -1151,6 +1220,12 @@ def dewarp_backward_map(
     )
     try:
         backward_map = (captured_maps or {}).get(selected)
+        if backward_map is None and diagnostics.binding_side is not None:
+            preview, _ = _resize_for_analysis(image)
+            curl = detect_page_curl(_foreground_mask(_to_gray(preview)))
+            if curl is None or curl.side != diagnostics.binding_side:
+                return None
+            backward_map = curl.grid((width, height))
         if backward_map is None:
             backward_map = _backend_backward_map(
                 image,

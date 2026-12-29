@@ -22,6 +22,13 @@ If a shortcut opens an earlier interface, check which copy it targets.
 
 For a development checkout or another platform, see [running from source](#run-book-edition-from-source).
 
+**In development after 0.3.0.** The source build can detect a bend along either side
+of a book leaf. Open **Correct page → Page waves → Automatic** to try it. UniScan
+checks the top and bottom separately and compares the corrected lines with the input.
+When there are too few long lines, use the manual guides. Fixed-size Book layouts also
+adapt sharpening to the print scale and flag low-resolution pages. Enlarging a scan
+cannot recover missing letters. These changes are outside the 0.3.0 download.
+
 ![Book edition start screen with Add files, Add book, Add folder and Camera](docs/images/book-start.png)
 
 ## Prepare a book

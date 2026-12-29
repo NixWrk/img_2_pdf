@@ -80,16 +80,29 @@ as one batch recipe and is labelled as mixed/default state.
 
 ## Removing page waves
 
-Page dewarping is disabled by default in the CLI (`--dewarp none`). The GUI starts with
-**Automatic (validated)** so photographed pages immediately show a conservative corrected preview;
-the preview must still be applied before export. `--dewarp auto` measures curvature, blank
+Page dewarping is disabled by default in the CLI (`--dewarp none`). **Add book** runs it
+automatically. In the editor, choose **Correct page → Page waves → Automatic**.
+`--dewarp auto` measures curvature, blank
 borders, edge ink, aspect ratio, text-line curvature, and projective convergence before and after
 correction, and rejects a candidate that does not improve measurable geometry or introduces
 artifacts. Automatic page-model candidates must also retain enough text-line evidence and bounded
 edge content; a perspective gain cannot excuse a meaningful curvature regression, and a curvature
 gain cannot excuse perspective worsening beyond `max(0.02, 15% of the source score)`.
 
-Automatic mode builds two candidates and prefers the page model when it measures better on
+For a single leaf up to 24 megapixels, Automatic first looks for a repeated bend near
+one edge. At least six long lines must span the page vertically. The estimator fits
+each line against the flatter side, checks its predictions on held-out rows and
+models the upper and lower parts separately. Displacement decays toward the centre
+and vanishes at the frame. The rendered candidate must retain at least 85% of
+measurable lines and reduce their median RMS error by at least 12%. The page report
+records the accepted side in `bindingSide`. This model only moves pixels vertically.
+Sparse text, ambiguous edges or a horizontal fold may need manual correction.
+
+Drag the guides to adjust a page manually. Beyond the first and last control points,
+the editor holds the endpoint values. The correction tapers to zero at the top and
+bottom edges. Selecting a different method in the editor clears the manual guides.
+
+If the binding correction is unavailable, Automatic compares two candidates and prefers the page model when it measures better on
 projective convergence **or** on curvature; the text-line candidate keeps the page otherwise. The
 built-in text-line method models vertical displacement only, so it wins on pure page waves. The
 bundled UVDoc page model (`--dewarp uvdoc`) predicts a sampling grid for the whole page, which also
@@ -117,10 +130,12 @@ let it initialize or download its own model cache; UniScan does not bundle those
 
 ## Content box and page layout
 
-The physical page boundary and visible content are separate. `--page-layout a4|letter` detects the
+The physical page boundary and visible content are separate. `--page-layout a5|a4|letter` detects the
 content box after cleanup, crops unused source margins, and fits it onto a standard output page.
 `--page-margin-mm`, `--align-x`, and `--align-y` provide document-wide reproducible margins and
-alignment. The default `none` path is a zero-cost identity operation.
+alignment. Book defaults to A5 and keeps marginal content. It adjusts fine detail
+when fitting a very small or large scan to the sheet. Use `--page-layout none` to
+keep the source size and bypass this final scaling step.
 
 ## DPI roles and allocation limits
 

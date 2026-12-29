@@ -242,6 +242,22 @@ def test_result_style_preserves_individual_recipes_for_selection_and_filtered_do
     assert controller.can_export
 
 
+def test_resolution_review_compares_original_and_links_to_layout(make_window):
+    window, controller, ids = make_window(2)
+    page = controller.entry(ids[1])
+    page.review_reasons = ("low_source_resolution",)
+    page.needs_review = True
+    window._refresh_document()
+    window.next_problem.click()
+    QApplication.processEvents()
+    assert window.active_stage == "result"
+    assert "Low resolution" in window.review_note.text()
+    assert window.edit_layout.isVisible() and not window.edit_boundaries.isVisible()
+    assert not window.keep_source.isVisible()
+    window.edit_layout.click()
+    assert window.active_stage == "layout"
+
+
 def test_boundary_review_explains_each_reason_and_offers_manual_or_full_source(make_window):
     window, controller, ids = make_window(2)
     window.resize(800, 600)

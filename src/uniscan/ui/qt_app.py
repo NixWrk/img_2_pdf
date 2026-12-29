@@ -72,6 +72,7 @@ from uniscan.ui.qt_icons import icon, scanner_mark
 from uniscan.ui.qt_page_delegate import PageDelegate, THUMBNAIL_ROLE, STATE_ROLE
 from uniscan.ui.qt_review import (
     BOOK_REASONS,
+    LAYOUT_REASONS,
     RECOVERY_NOTE as _RECOVERY_NOTE,
     SPREAD_REASONS,
     ExportDialog,
@@ -495,6 +496,9 @@ class UniScanWindow(QMainWindow):
         self.edit_cleanup = QPushButton("Adjust cleanup")
         self.edit_cleanup.clicked.connect(lambda: self._set_stage("cleanup", correcting=True))
         review_layout.addWidget(self.edit_cleanup)
+        self.edit_layout = QPushButton("Check size")
+        self.edit_layout.clicked.connect(lambda: self._set_stage("layout", correcting=True))
+        review_layout.addWidget(self.edit_layout)
         self.keep_source = QPushButton("Keep full source")
         self.keep_source.clicked.connect(self._keep_full_source)
         review_layout.addWidget(self.keep_source)
@@ -941,7 +945,7 @@ class UniScanWindow(QMainWindow):
         )
         if issue is not None:
             self._focus_export_issue(issue)
-        elif (SPREAD_REASONS | BOOK_REASONS).intersection(
+        elif (SPREAD_REASONS | BOOK_REASONS | LAYOUT_REASONS).intersection(
             self.controller.entry(identity).review_reasons
         ):
             self._open_page_stage(identity, "result", compare=True)
@@ -1630,7 +1634,11 @@ class UniScanWindow(QMainWindow):
             action("Rotate left", lambda: self._rotate(False))
             action("Rotate right", lambda: self._rotate(True))
         elif stage == "dewarp":
-            self.stage_form.addRow(QLabel("Adjust the three curves on the source image."))
+            hint = QLabel(
+                "Automatic checks both edges for curl. Drag a guide to adjust the page by hand."
+            )
+            hint.setWordWrap(True)
+            self.stage_form.addRow(hint)
             choice(
                 "Method",
                 request.dewarp_method,
@@ -1640,8 +1648,7 @@ class UniScanWindow(QMainWindow):
                     ("Text lines", "textline"),
                     ("Off", "none"),
                 ],
-                lambda value: self._change(dewarp_method=value),
-                advanced=True,
+                lambda value: self._change(dewarp_method=value, dewarp_model=None),
             )
         elif stage == "deskew":
             number(
@@ -1808,11 +1815,15 @@ class UniScanWindow(QMainWindow):
         if review:
             self.review_note.setText(_review_note(entry))
             cleanup = bool(BOOK_REASONS.intersection(entry.review_reasons))
-            cleanup_only = cleanup and BOOK_REASONS.issuperset(entry.review_reasons)
-            boundary = (not entry.recovery_required or entry.needs_review) and not cleanup_only
+            resolution = bool(LAYOUT_REASONS.intersection(entry.review_reasons))
+            output_only = (cleanup or resolution) and (BOOK_REASONS | LAYOUT_REASONS).issuperset(
+                entry.review_reasons
+            )
+            boundary = (not entry.recovery_required or entry.needs_review) and not output_only
             spread = bool(SPREAD_REASONS.intersection(entry.review_reasons))
             self.check_split.setVisible(spread)
             self.edit_cleanup.setVisible(cleanup)
+            self.edit_layout.setVisible(resolution)
             self.edit_boundaries.setVisible(boundary and not spread)
             self.keep_source.setText("Keep whole" if spread else "Keep full source")
             self.keep_source.setVisible(boundary)
@@ -1873,7 +1884,28 @@ class UniScanWindow(QMainWindow):
             "already_upright": "The page is already upright.",
             "no_shadow_detected": "No shadow was detected.",
             "angle_below_threshold": "The page is already straight.",
+            "binding_curl_left": "Straightened text near the left binding.",
+            "binding_curl_right": "Straightened text near the right binding.",
         }.get(summary.detail, summary.detail.replace("_", " "))
+        if (
+            self.active_stage == "layout"
+            and not pending
+            and not failed
+            and entry.committed_processing
+        ):
+            layout = entry.committed_processing.diagnostics.get("layout")
+            if isinstance(layout, dict) and type(layout.get("effective_dpi")) is int:
+                labels = {
+                    "detail_upscale": "Enlarged with edge refinement",
+                    "detail_reduce": "Reduced with edge refinement",
+                    "area": "Reduced",
+                    "cubic": "Enlarged",
+                    "source": "Original size",
+                }
+                mode = labels.get(str(layout.get("sampling")), "Original size")
+                detail = (
+                    f"{mode} · about {layout['effective_dpi']} source pixels per inch on paper."
+                )
         if self.active_stage in {"boundary", "result"} and needs_attention(entry) and not failed:
             if not pending:
                 state_text = "Needs review"

@@ -74,9 +74,12 @@ def test_pencil_on_grain_retains_contrast():
     assert np.median(delta[mask == 1]) >= 7
 
 
-def test_controller_matches_batch_and_replays_profile(tmp_path):
+@pytest.mark.parametrize("small", [False, True])
+def test_controller_matches_batch_and_replays_profile(tmp_path, small):
     inputs = []
     for i, leaf in enumerate([_leaf(), _leaf(True)]):
+        if small:
+            leaf = cv2.resize(leaf, (285, 399), interpolation=cv2.INTER_AREA)
         p = tmp_path / f"{i}.png"
         assert imwrite_unicode(p, leaf)
         inputs.append(p)
@@ -88,7 +91,9 @@ def test_controller_matches_batch_and_replays_profile(tmp_path):
         output_pdf_dpi=120,
     )
     assert result.pages[0].layout_scale == result.pages[1].layout_scale
-    assert result.pages[0].layout_reason == "book_matched"
+    assert ("low_source_resolution" in result.pages[0].review_reasons) == small
+    if not small:
+        assert result.pages[0].layout_reason == "book_matched"
     state = tmp_path / "state"
     controller = ApplicationController(state)
     try:
@@ -111,7 +116,11 @@ def test_controller_matches_batch_and_replays_profile(tmp_path):
         assert len(controller.session.entries) == 2 and controller.can_export
         for i, entry in enumerate(controller.session.entries, 1):
             recipe = controller.recipe(entry.entry_id)
-            assert recipe.book_profile is not None
+            if not small:
+                assert recipe.book_profile is not None
+            assert ("low_source_resolution" in entry.review_reasons) == small
+            if small:
+                assert entry.needs_review
             expected = imread_unicode(tmp_path / "pages" / f"page_{i:05d}.png")
             np.testing.assert_array_equal(entry.current_image, expected)
             replayed = process_document_page(entry.original_image, recipe)

@@ -165,6 +165,9 @@ class PageRunReport:
     layout_scale: float = 1.0
     table_aligned: bool = False
     layout_reason: str | None = None
+    sampling: str = "source"
+    effective_dpi: int | None = None
+    binding_side: str | None = None
     binarization_method: str = "none"
     despeckle_strength: str = "none"
     despeckle_removed_components: int = 0
@@ -1057,6 +1060,9 @@ def _report_payload(
                 "layoutScale": page.layout_scale,
                 "tableAligned": page.table_aligned,
                 "layoutReason": page.layout_reason,
+                "bookSampling": page.sampling,
+                "effectiveSourceDpi": page.effective_dpi,
+                "bindingSide": page.binding_side,
                 "binarizationMethod": page.binarization_method,
                 "despeckleStrength": page.despeckle_strength,
                 "despeckleRemovedComponents": page.despeckle_removed_components,
@@ -1519,6 +1525,7 @@ def run_batch_pipeline(
                         dewarp_method=dewarp_method,
                         dewarp_applied=dewarp_diagnostics.applied,
                         dewarp_selected_method=dewarp_diagnostics.selected_method,
+                        binding_side=dewarp_diagnostics.binding_side,
                         dewarp_line_count=dewarp_diagnostics.line_count,
                         dewarp_max_displacement_px=dewarp_diagnostics.max_displacement_px,
                         dewarp_curvature_before_px=dewarp_diagnostics.curvature_before_px,
@@ -1554,6 +1561,8 @@ def run_batch_pipeline(
                         layout_scale=layout_diagnostics.scale,
                         table_aligned=processing_diagnostics.table_aligned,
                         layout_reason=layout_diagnostics.reason,
+                        sampling=layout_diagnostics.sampling,
+                        effective_dpi=layout_diagnostics.effective_dpi,
                         binarization_method=binarization_method,
                         despeckle_strength=despeckle_strength,
                         despeckle_removed_components=despeckle_diagnostics.removed_components,
@@ -1610,6 +1619,10 @@ def run_batch_pipeline(
                     layout_applied=layout.applied,
                     layout_scale=layout.scale,
                     layout_reason=layout.reason,
+                    sampling=layout.sampling,
+                    effective_dpi=layout.effective_dpi,
+                    needs_review=original_report.needs_review or bool(layout.warnings),
+                    review_reasons=original_report.review_reasons + layout.warnings,
                     content_box=(box.x, box.y, box.width, box.height),
                     content_confidence=layout.content_confidence,
                     processing_stage_durations_ms={
