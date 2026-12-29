@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -210,7 +211,8 @@ def test_nonempty_destination_and_corpus_collision(setup):
 
 def test_windows_unicode_full_output_path_rejected(setup, monkeypatch):
     setup["output_dir"] = setup["output_dir"].parent / "выход"
-    monkeypatch.setattr(adapter.os, "name", "nt")
+    # Patching os.name globally also changes the path class used by pytest on Linux.
+    monkeypatch.setattr(adapter, "os", SimpleNamespace(name="nt"))
     with pytest.raises(ValueError, match="Unicode full paths"):
         adapter.run_docres_candidate(**setup)
     assert not setup["output_dir"].exists()
