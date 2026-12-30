@@ -12,6 +12,8 @@ class SpreadSource:
     name: str
     digest: str
     children: tuple[tuple[str, str], ...]
+    # Physical leaf order is independent of sorted fingerprints and later moves.
+    photo_order: tuple[str, ...] = ()
 
     def to_payload(self) -> dict:
         return {
@@ -19,6 +21,7 @@ class SpreadSource:
             "name": self.name,
             "sha256": self.digest,
             "children": dict(self.children),
+            **({"photoOrder": list(self.photo_order)} if self.photo_order else {}),
         }
 
 
@@ -43,7 +46,7 @@ def spread_sources(item: dict) -> tuple[SpreadSource, ...]:
             or identity in seen
             or not isinstance(name, str)
             or not isinstance(children, dict)
-            or len(children) != 2
+            or len(children) not in (1, 2)
             or child_id not in children
             or identity in children
             or any(not re.fullmatch(r"[a-f0-9]{32}", key) for key in children)
@@ -54,7 +57,19 @@ def spread_sources(item: dict) -> tuple[SpreadSource, ...]:
             or (sources and children[child_id] != sources[-1].digest)
         ):
             raise ValueError("Invalid spread source identity or fingerprint")
-        sources.append(SpreadSource(identity, name, digest, tuple(sorted(children.items()))))
+        order = record.get("photoOrder", [])
+        if not isinstance(order, list) or (
+            order
+            and (
+                len(order) != len(children)
+                or not all(isinstance(key, str) for key in order)
+                or set(order) != children.keys()
+            )
+        ):
+            raise ValueError("Invalid photo leaf order")
+        sources.append(
+            SpreadSource(identity, name, digest, tuple(sorted(children.items())), tuple(order))
+        )
         child_id = identity
         seen.add(identity)
     return tuple(sources)

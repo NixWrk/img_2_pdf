@@ -572,6 +572,24 @@ def test_detect_guides_exposes_both_axes_and_preserves_a_manual_edit(make_window
     assert controller.recipe(ids[0]).dewarp_model.column_curves == model.column_curves
 
 
+@pytest.mark.parametrize("method", ["auto", "uvdoc"])
+def test_guide_edits_keep_selected_base(make_window, method):
+    from uniscan.core.dewarp import DewarpModel
+
+    window, controller, ids = make_window(1)
+    select_stage(window, "Page waves", preview=True)
+    window.wave_method.setCurrentIndex(window.wave_method.findData(method))
+    model = DewarpModel(
+        method="textline", control_points=((0, 0), (0.5, 0.02), (1, 0)), source="user"
+    )
+    window._save_guides(model)
+    assert controller.recipe(ids[0]).dewarp_method == method
+    assert controller.recipe(ids[0]).dewarp_model == model
+    window._save_guides(None)
+    assert controller.recipe(ids[0]).dewarp_method == method
+    assert controller.recipe(ids[0]).dewarp_model is None
+
+
 def test_column_drag_keeps_rows_and_can_be_reset_independently(make_window):
     window, controller, ids = make_window(1)
     select_stage(window, "Page waves", preview=True)

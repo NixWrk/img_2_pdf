@@ -198,12 +198,14 @@ class PhotoBookDialog(QDialog):
         self.note.setText("Preparing photographs…")
         self.progress.setValue(0)
         self.progress.show()
+        options = self.mode.currentData()
+        self.placed = options["placed"]
         self._job = self._executor.submit(
             _prepare,
             self.inputs,
             self.folder,
             self._state_dir,
-            self.mode.currentData(),
+            options,
             self._updates,
             self._cancel,
         )
@@ -271,7 +273,7 @@ class PhotoBookDialog(QDialog):
         count = len(self.pages)
         self.heading.setText(
             f"PDF ready · {count} page{'s' if count != 1 else ''}. Compare cuts with the originals. "
-            "Use the original to edit boundaries, split, waves and cleanup from scratch."
+            "The editor keeps each original so you can restore it and adjust boundaries or split later."
         )
         self.images.clear()
         self.images.setEnabled(True)
@@ -336,17 +338,24 @@ class PhotoBookDialog(QDialog):
 
     def _refresh_selection(self):
         self.pages = []
+        self.photo_groups = []
         added = set()
         for index, (title, source, path, _, _, group, draft) in enumerate(self._rows):
             if group in self._originals:
                 if group not in added:
                     self.pages.append(source)
+                    self.photo_groups.append((None, 1))
                     added.add(group)
                 self.images.item(index).setText(f"{title} · Editing original\n{source.name}")
                 continue
             include = draft == (group in self._chosen)
             if include:
                 self.pages.append(path)
+                if group not in added:
+                    self.photo_groups.append((source, 1))
+                    added.add(group)
+                else:
+                    self.photo_groups[-1] = (source, self.photo_groups[-1][1] + 1)
             if group in self._has_drafts:
                 state = "Editor" if include else "Excluded"
                 self.images.item(index).setText(f"{title} · {state}\n{source.name}")

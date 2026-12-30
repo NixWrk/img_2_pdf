@@ -1209,16 +1209,20 @@ def dewarp_document(
         return image, DewarpDiagnostics(method=normalized, applied=False, reason="disabled")
     before = measure_dewarp_quality(image)
     if normalized == DEWARP_METHOD_AUTO:
-        if model is None:
-            axes = _axis_candidate(image, before, started)
-            if axes is not None:
-                return axes
-            binding = _binding_candidate(image, before, started)
-            if binding is not None:
-                return binding
-            flow = _flow_candidate(image, before, started)
-            if flow is not None:
-                return flow
+        for candidate in (_axis_candidate, _binding_candidate, _flow_candidate):
+            accepted = candidate(image, before, started)
+            if accepted is None:
+                continue
+            if model is None:
+                return accepted
+            corrected, diagnostics = accepted
+            corrected = apply_dewarp_model(corrected, model)
+            return corrected, _quality_diagnostics(
+                replace(diagnostics, reason=f"{diagnostics.reason}_with_user_adjustment"),
+                before=before,
+                after=measure_dewarp_quality(corrected),
+                started=started,
+            )
         corrected, diagnostics, after = _automatic_dewarp(
             image,
             before=before,
@@ -1227,7 +1231,16 @@ def dewarp_document(
             auto_use_uvdoc_grid=auto_use_uvdoc_grid,
             model=model,
         )
-        if model is not None and diagnostics.applied:
+        if model is not None and not diagnostics.applied:
+            corrected, diagnostics = _textline_dewarp(image, model=model)
+            diagnostics = replace(
+                diagnostics,
+                method=normalized,
+                selected_method=DEWARP_METHOD_TEXTLINE,
+                reason="user_adjustment_only",
+            )
+            after = measure_dewarp_quality(corrected)
+        elif model is not None and diagnostics.applied:
             corrected = apply_dewarp_model(corrected, model)
             selected = diagnostics.selected_method
             diagnostics = replace(
@@ -1255,6 +1268,19 @@ def dewarp_document(
         )
     if normalized == DEWARP_METHOD_UVDOC:
         corrected, diagnostics = _uvdoc_grid_dewarp(image)
+        if model is not None and not diagnostics.applied:
+            corrected, manual = _textline_dewarp(image, model=model)
+            return corrected, _quality_diagnostics(
+                replace(
+                    manual,
+                    method=normalized,
+                    selected_method=DEWARP_METHOD_TEXTLINE,
+                    reason="user_adjustment_only",
+                ),
+                before=before,
+                after=measure_dewarp_quality(corrected),
+                started=started,
+            )
         if model is not None and diagnostics.applied:
             # An explicit user model refines the rectified page.
             corrected = apply_dewarp_model(corrected, model)
@@ -1406,6 +1432,9 @@ def dewarp_backward_map(
         return identity_backward_map((width, height))
     normalized = method.strip().lower()
     selected = diagnostics.selected_method
+    if diagnostics.reason == "user_adjustment_only" and model is not None:
+        return dewarp_model_backward_map((width, height), model)
+    reason = (diagnostics.reason or "").removesuffix("_with_user_adjustment")
     explicit_textline_model = (
         model
         if normalized == DEWARP_METHOD_TEXTLINE and selected == DEWARP_METHOD_TEXTLINE
@@ -1413,14 +1442,14 @@ def dewarp_backward_map(
     )
     try:
         backward_map = (captured_maps or {}).get(selected)
-        if backward_map is None and diagnostics.reason == "page_axis_guides":
+        if backward_map is None and reason == "page_axis_guides":
             from .axis_guides import detect_guides
 
             fitted = detect_guides(_to_gray(image))
             if fitted is None:
                 return None
             backward_map = dewarp_model_backward_map((width, height), fitted)
-        if backward_map is None and diagnostics.reason == "local_text_flow":
+        if backward_map is None and reason == "local_text_flow":
             preview, _ = _resize_for_analysis(image)
             gray = _to_gray(preview)
             mask = _foreground_mask(gray)

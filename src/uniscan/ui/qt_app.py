@@ -38,7 +38,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QSizePolicy,
-    QSpinBox,
     QTabWidget,
     QToolBar,
     QToolButton,
@@ -60,6 +59,7 @@ from uniscan.core.cleanup import (
     DESPECKLE_STRONG,
 )
 from uniscan.core.dewarp import DewarpModel
+from uniscan.session.photo_binding import bind_photo
 from uniscan.core.layout import auto_resolution_limits
 from uniscan.core.preprocess import PreprocessSettings
 from uniscan.core.processing import PageProcessingRequest, process_document_page
@@ -201,9 +201,15 @@ class UniScanWindow(QMainWindow):
         menu = self.menuBar()
         menu.setObjectName("documentMenu")
         file_menu = menu.addMenu("&File")
-        self.new_action = file_menu.addAction("New document…")
+        self.new_action = file_menu.addAction("New project…")
         self.new_action.setShortcut(QKeySequence.StandardKey.New)
         self.new_action.triggered.connect(self._new_document)
+        self.open_project_action = file_menu.addAction("Open project…")
+        self.open_project_action.setShortcut(QKeySequence.StandardKey.Open)
+        self.open_project_action.triggered.connect(self._open_project)
+        self.save_project_action = file_menu.addAction("Save project as…")
+        self.save_project_action.setShortcut(QKeySequence("Ctrl+Shift+S"))
+        self.save_project_action.triggered.connect(self._save_project_as)
         self.reopen_menu = file_menu.addMenu("Reopen preserved document")
         file_menu.addSeparator()
         self.book_action = file_menu.addAction("Add book… (automatic splitting and A5 cleanup)")
@@ -225,6 +231,8 @@ class UniScanWindow(QMainWindow):
         self.addAction(self.next_problem_action)
         self.restore_spread_action = file_menu.addAction("Restore original spread…")
         self.restore_spread_action.triggered.connect(self._restore_spread)
+        self.copy_spread_action = file_menu.addAction("Append original spread as a new page")
+        self.copy_spread_action.triggered.connect(self._append_original_spread)
         file_menu.addSeparator()
         about = QAction("About UniScan…", self)
         about.setMenuRole(QAction.MenuRole.NoRole)
@@ -256,7 +264,7 @@ class UniScanWindow(QMainWindow):
             menu.setCornerWidget(toolbar, Qt.Corner.TopRightCorner)
         add_files = toolbar.addAction(icon("add"), "Add files")
         add_files.triggered.connect(self.add_files)
-        add_files.setShortcut(QKeySequence.StandardKey.Open)
+        add_files.setShortcut(QKeySequence("Ctrl+I"))
         add_button = toolbar.widgetForAction(add_files)
         add_button.setObjectName("addFilesAction")
         add_button.setProperty("iconName", "add")
@@ -684,12 +692,19 @@ class UniScanWindow(QMainWindow):
         self.undo_button = QPushButton("Undo last page edit")
         self.undo_button.clicked.connect(self._undo_edit)
         self.undo_button.setToolTip(
-            "Undo recipe and split-position edits in this session; source replacements are not undone"
+            "Undo page settings and split positions, including edits from earlier sessions"
         )
         self.undo_action = QAction("Undo last page edit", self)
         self.undo_action.setShortcut(QKeySequence.StandardKey.Undo)
         self.undo_action.triggered.connect(self._undo_edit)
-        self.addAction(self.undo_action)
+        self.redo_button = QPushButton("Redo page edit")
+        self.redo_button.clicked.connect(self._redo_edit)
+        self.redo_action = QAction("Redo page edit", self)
+        self.redo_action.setShortcuts(QKeySequence.StandardKey.Redo)
+        self.redo_action.triggered.connect(self._redo_edit)
+        edit_menu = self.menuBar().addMenu("&Edit")
+        edit_menu.addAction(self.undo_action)
+        edit_menu.addAction(self.redo_action)
         self.stage_controls = QWidget()
         self.stage_form = QFormLayout(self.stage_controls)
         self.stage_form.setVerticalSpacing(10)
@@ -713,6 +728,7 @@ class UniScanWindow(QMainWindow):
         self.stage_advanced_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         advanced_layout.addLayout(self.stage_advanced_form)
         advanced_layout.addWidget(self.undo_button)
+        advanced_layout.addWidget(self.redo_button)
         self.inspector_layout.addWidget(self.advanced)
         self.advanced.hide()
         self.batch_panel = QWidget()
@@ -826,7 +842,12 @@ class UniScanWindow(QMainWindow):
                 # Import selected proofs in source order. Even with automatic
                 # processing enabled, their geometry and tone are already final.
                 job = self._safe(
-                    lambda: self.controller.import_paths(dialog.pages, detect_document=False)
+                    lambda: self.controller.import_paths(
+                        dialog.pages,
+                        detect_document=False,
+                        photo_groups=dialog.photo_groups,
+                        photo_placed=dialog.placed,
+                    )
                 )
                 if job:
                     self._photo_imports.add(job)
@@ -1454,6 +1475,8 @@ class UniScanWindow(QMainWindow):
         ):
             draft = self._recipe(entry)
         original_path, current_path = entry.original_path, entry.current_path
+        photo_parents = entry.spread_sources
+        photo_id = entry.entry_id
         requests = None if stage == "result" else stage_preview_requests(self._recipe(entry), stage)
         editing = stage in {"boundary", "dewarp", "spread"} or (
             stage == "lighting" and self._region_editing
@@ -1461,6 +1484,10 @@ class UniScanWindow(QMainWindow):
         show_input = mode != "Stage output" or editing
         show_output = mode != "Stage input"
         left, right = "Stage input", "Stage output"
+        if stage == "dewarp" and requests.output.dewarp_method in ("auto", "uvdoc"):
+            # Draw residual guides in the coordinate system they will be applied to.
+            requests = requests._replace(input=replace(requests.output, dewarp_model=None))
+            left = "Before manual adjustment"
         if stage == "result":
             left = "Original"
             right = "Draft result" if draft is not None else "Result"
@@ -1508,6 +1535,9 @@ class UniScanWindow(QMainWindow):
                 source = read(original_path)
 
                 def render(request):
+                    if request.photo_disabled:
+                        request = bind_photo(request, photo_id, photo_parents, original_path)
+                        request = replace(request, stage_cache=self.controller.processing_cache)
                     pixels = process_document_page(
                         source,
                         replace(
@@ -1576,6 +1606,25 @@ class UniScanWindow(QMainWindow):
         while form.rowCount():
             form.removeRow(0)
 
+    def _change_photo_flag(self, flag, checkbox):
+        entry = self._entry()
+        if not (
+            entry and entry.spread_sources and getattr(entry.spread_sources[0], "photo_order", ())
+        ):
+            return
+        request = self._recipe(entry)
+        flags = request.photo_disabled
+        # A corner drag can create a frame after the controls were built.
+        if flag in {"raw", "layout"} and request.perspective_points is not None:
+            checkbox.setChecked(flag in flags if flag == "raw" else flag not in flags)
+            checkbox.setEnabled(False)
+            self._set_status(checkbox.toolTip())
+            return
+        disabled = checkbox.isChecked() if flag == "raw" else not checkbox.isChecked()
+        if disabled != (flag in flags):
+            updated = (*flags, flag) if disabled else tuple(f for f in flags if f != flag)
+            self._change(photo_disabled=updated)
+
     def _build_stage_controls(self):
         self._loading = True
         self._clear_form(self.stage_form)
@@ -1601,6 +1650,7 @@ class UniScanWindow(QMainWindow):
         self.reset_button.setVisible(entry is not None and stage not in {"spread", "result"})
         self.reset_button.setEnabled(entry is not None)
         self.undo_button.setVisible(entry is not None)
+        self.redo_button.setVisible(entry is not None)
         self.advanced_toggle.setVisible(entry is not None)
         self.advanced.setVisible(entry is not None and self.advanced_toggle.isChecked())
 
@@ -1635,6 +1685,25 @@ class UniScanWindow(QMainWindow):
             spin.valueChanged.connect(callback)
             self.stage_form.addRow(label, spin)
             return spin
+
+        if entry and entry.spread_sources and getattr(entry.spread_sources[0], "photo_order", ()):
+            photo_controls = {
+                "boundary": ("raw", "Use full photograph"),
+                "dewarp": ("waves", "Photo wave correction"),
+                "deskew": ("tilt", "Photo tilt"),
+                "lighting": ("tone_adjust", "Photo tone"),
+                "layout": ("layout", "Photo framing"),
+            }
+            if stage in photo_controls:
+                flag, label = photo_controls[stage]
+                checkbox = QCheckBox(label)
+                flags = request.photo_disabled
+                checkbox.setChecked(flag in flags if flag == "raw" else flag not in flags)
+                if flag in {"raw", "layout"}:
+                    checkbox.setToolTip("Reset the boundary corners before changing the frame.")
+                    checkbox.setEnabled(request.perspective_points is None)
+                checkbox.clicked.connect(lambda: self._change_photo_flag(flag, checkbox))
+                self.stage_form.addRow(checkbox)
 
         if stage == "boundary":
             self.stage_form.addRow(QLabel("Drag the four corners on the source image."))
@@ -1884,6 +1953,7 @@ class UniScanWindow(QMainWindow):
         entry = self._entry()
         restorable = self._restorable_entry() is not None
         self.restore_spread_action.setEnabled(restorable)
+        self.copy_spread_action.setEnabled(restorable)
         if self.restore_spread.isHidden() == restorable:
             self.restore_spread.setVisible(restorable)
             if not self.style_tools.isHidden():
@@ -1928,6 +1998,9 @@ class UniScanWindow(QMainWindow):
         can_undo = bool(entry and self.controller.can_undo(entry.entry_id))
         self.undo_button.setEnabled(can_undo)
         self.undo_action.setEnabled(can_undo)
+        can_redo = bool(entry and self.controller.can_redo(entry.entry_id))
+        self.redo_button.setEnabled(can_redo)
+        self.redo_action.setEnabled(can_redo)
         self._update_export_state()
         if entry is None:
             self.stage_state.setText(
@@ -2132,7 +2205,7 @@ class UniScanWindow(QMainWindow):
                 "Reset stage settings",
                 f"Reset {self.stage_title.text()} for page {self._page_number(entry.entry_id)}?\n"
                 "Manual settings for this stage will be removed. Other stages are kept.\n"
-                "You can undo this change during the current session.",
+                "You can undo this change later.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel,
             )
@@ -2150,11 +2223,17 @@ class UniScanWindow(QMainWindow):
         self._process_selected()
 
     def _undo_edit(self):
+        self._step_edit(self.controller.undo_edit)
+
+    def _redo_edit(self):
+        self._step_edit(self.controller.redo_edit)
+
+    def _step_edit(self, operation):
         entry = self._entry()
         if entry is None:
             return
         self._edit_timer.stop()
-        if self._safe(lambda: self.controller.undo_edit(entry.entry_id)):
+        if self._safe(lambda: operation(entry.entry_id)):
             draft = self.controller.drafts.get(entry.entry_id)
             if draft is not None and entry.entry_id not in self.controller.pending_splits:
                 self._process_pages([entry.entry_id])
@@ -2194,9 +2273,40 @@ class UniScanWindow(QMainWindow):
         return True
 
     def _new_document(self):
-        self._choose_document(
-            "New document", "Preserve and start new", self.controller.new_document
+        self._choose_document("New project", "Preserve and start new", self.controller.new_project)
+
+    def _open_project(self):
+        if not self._document_switch_ready():
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open project", "", "UniScan project (*.uniscan)"
         )
+        if path:
+            self._choose_document(
+                "Open project",
+                "Preserve and open",
+                lambda: self.controller.open_project(Path(path)),
+            )
+
+    def _save_project_as(self):
+        if not self._document_switch_ready():
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save project as", "Project.uniscan", "UniScan project (*.uniscan)"
+        )
+        if not path or not self._document_switch_ready():
+            return
+        target = Path(path)
+        if target.suffix.lower() != ".uniscan":
+            target = Path(path + ".uniscan")
+            if (
+                target.exists()
+                and QMessageBox.question(self, "Save project as", f"Replace {target.name}?")
+                != QMessageBox.StandardButton.Yes
+            ):
+                return
+        if self._safe(lambda: self.controller.save_project_as(target)) is not False:
+            self._set_status(f"Project copy saved to {target}")
 
     def _reopen_document(self, key):
         self._choose_document(
@@ -2333,7 +2443,9 @@ class UniScanWindow(QMainWindow):
         self._load_canvas_geometry()
 
     def _save_guides(self, model):
-        method = "textline" if model else "none"
+        method = self._recipe(self._entry()).dewarp_method
+        if method not in ("auto", "uvdoc"):
+            method = "textline" if model else "none"
         self._change(dewarp_method=method, dewarp_model=model)
         with QSignalBlocker(self.wave_method):
             self.wave_method.setCurrentIndex(self.wave_method.findData(method))
@@ -2708,6 +2820,13 @@ class UniScanWindow(QMainWindow):
             == QMessageBox.StandardButton.Yes
         )
 
+    def _append_original_spread(self):
+        entry = self._restorable_entry()
+        if entry is not None:
+            job = self._safe(lambda: self.controller.append_original_spread(entry.entry_id))
+            if job:
+                self._photo_imports.add(job)
+
     def _restore_spread(self):
         entry = self._restorable_entry()
         if entry is None:
@@ -2865,6 +2984,8 @@ class UniScanWindow(QMainWindow):
         return False
 
     def export_pdf(self):
+        from uniscan.ui.qt_pdf_profiles import PdfProfiles
+
         if not self.controller.can_export:
             return
         layout_dpis = {
@@ -2884,44 +3005,16 @@ class UniScanWindow(QMainWindow):
         warnings = quality_warnings(self.controller.session)
         dialog = self._export_dialog("Export PDF", warnings)
         form = dialog.form
-        profile = QComboBox()
-        profile.setAccessibleName("PDF profile")
-        profile.addItem("Lossless", None)
-        profile.addItem("For sharing", 85)
-        form.addRow("Profile", profile)
-        description = QLabel()
-
-        def describe_profile():
-            description.setText(
-                "JPEG quality 85. Fine details may change."
-                if profile.currentData()
-                else "Compresses finished pages without changing pixels or resolution."
-            )
-
-        describe_profile()
-        profile.currentIndexChanged.connect(describe_profile)
-        form.addRow("", description)
+        profiles = PdfProfiles(form, next(iter(layout_dpis), None))
         if any(".pdf" in entry.name.lower() for entry in self.controller.session.entries):
             raster_note = QLabel(
                 "Exported pages are images. The original searchable text and links are lost."
             )
             raster_note.setWordWrap(True)
             form.addRow(raster_note)
-        dpi = QSpinBox()
-        dpi.setAccessibleName("Resolution (DPI)")
-        if layout_dpis:
-            fixed = next(iter(layout_dpis))
-            dpi.setRange(fixed, fixed)
-            dpi.setEnabled(False)
-        else:
-            dpi.setRange(72, 1200)
-            dpi.setValue(300)
-        form.addRow("Resolution (DPI)", dpi)
-        if layout_dpis:
-            form.addRow("", QLabel("Set by the rendered page layout."))
         if not self._run_export_dialog(dialog):
             return
-        resolution, quality = dpi.value(), profile.currentData()
+        resolution, quality = profiles.values()
         # Confirm once, after appending the extension, against the exact controller target.
         path, _ = QFileDialog.getSaveFileName(
             self,

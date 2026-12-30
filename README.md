@@ -71,6 +71,43 @@ in the editor** during review. A prepared PNG already contains its crop and corr
 For finished scans, choose fixed geometry or the optional tilt check. See
 [camera proof checks](docs/real_spreads.md) for limitations and command-line examples.
 
+### Returning to a page
+
+The development build stores a copy of the full photograph when adding prepared
+pages to the editor. Choose **File → Append original spread as a new page** to
+try different boundaries or a different split while keeping the finished pages.
+The extra copy is part of the document. Remove unwanted versions before export.
+
+New camera imports retain the original photograph and record which leaf each
+prepared page represents. Under **Correct page**, change **Photo wave correction**,
+**Photo tilt**, **Photo tone** or **Photo framing** in the corresponding stage.
+UniScan rebuilds the selected leaf from the archived photograph and reapplies your
+editor settings. Enabling all four again restores the imported rendering before
+editor adjustments. **Use full photograph** in the boundary stage bypasses the
+photo preparation so you can set new corners and a split. Reset existing corners
+before switching frames. The original photograph is kept inside the project.
+
+Standalone PNGs, previously framed scans and older projects without leaf order
+cannot recover the individual camera stages. Reimport the photograph for those
+controls. An uncertain cut still needs explicit selection during review.
+
+Under **Page waves**, select **Automatic** or **UVDoc** before drawing manual
+guides. The left canvas shows the base correction. Row and column edits adjust
+that result independently. Resetting the last guide keeps the selected method.
+
+**File → Save project as…** writes a portable `.uniscan` snapshot. **Open project…**
+creates an independent working copy. Save a fresh snapshot to update the file.
+Undo and redo retain up to 50 settings and split-position edits per page across
+restarts. Save a snapshot before replacing source images or deleting pages.
+In **Export PDF**, use **Save as…** beside the profile to reuse DPI and JPEG settings.
+
+Run the following command against a saved session manifest to verify applied edits
+and reproduce them in an empty, new directory. Pending edits are excluded.
+
+```powershell
+.\run_uniscan.cmd replay-session --session path\to\autosave.json --images-dir replay
+```
+
 ## Check the book before export
 
 ![The export dialog lists five pages to inspect and explains the dark corner on page 19](docs/images/book-review.png)

@@ -8,7 +8,7 @@ import os
 import re
 import tempfile
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Iterable
 from uuid import uuid4
@@ -29,6 +29,7 @@ from uniscan.core.processing import (
 from uniscan.storage import PagePaths, PageStore
 from uniscan.io.atomic import replace_staged
 from uniscan.session.spread_source import SpreadSource, spread_sources
+from uniscan.core.photo_recipe import photo_flags
 
 
 CROP_STATE_NONE = "none"
@@ -94,6 +95,7 @@ class ProcessingRecipe:
     page_dpi: int
     page_margin_mm: float
     book_profile: tuple[float, float] | None = field(default=None, kw_only=True)
+    photo_disabled: tuple[str, ...] = field(default=(), kw_only=True)
     horizontal_alignment: str
     vertical_alignment: str
     lighting_diagnostics: bool
@@ -112,6 +114,7 @@ class ProcessingRecipe:
         )
         return cls(
             schema_version=PROCESSING_RECIPE_SCHEMA_VERSION,
+            photo_disabled=photo_flags(request.photo_disabled),
             orientation_method=request.orientation_method,
             manual_rotation_degrees=validate_manual_rotation(request.manual_rotation_degrees),
             perspective_points=(
@@ -166,12 +169,24 @@ class ProcessingRecipe:
             self.shadow_strength, self.shadow_protected_region
         )
         model = DewarpModel(**self.dewarp_model) if self.dewarp_model is not None else None
+        if model is not None:
+            model = replace(
+                model,
+                control_points=normalize_control_points(model.control_points),
+                control_curves=normalize_control_curves(model.control_curves)
+                if model.control_curves is not None
+                else None,
+                column_curves=normalize_control_curves(model.column_curves)
+                if model.column_curves is not None
+                else None,
+            )
         settings = (
             PreprocessSettings(**self.preprocess_settings)
             if self.preprocess_settings is not None
             else None
         )
         return PageProcessingRequest(
+            photo_disabled=photo_flags(self.photo_disabled),
             orientation_method=self.orientation_method,
             manual_rotation_degrees=validate_manual_rotation(self.manual_rotation_degrees),
             perspective_points=self.perspective_points,
@@ -205,6 +220,7 @@ class ProcessingRecipe:
         if not isinstance(payload, dict):
             raise ValueError("Processing recipe is not an object.")
         normalized = dict(payload)
+        normalized["photo_disabled"] = photo_flags(normalized.get("photo_disabled", ()))
         # Older Qt drafts stored the translated UI choices as lower-case
         # strings. Migrate once on read so every caller sees the same recipe.
         settings = normalized.get("preprocess_settings")
@@ -1152,6 +1168,10 @@ class CaptureSession:
         # Model-backed stages belong in the controller's cancellable worker.
         if request.dewarp_method != "none" or request.shadow_method != "none":
             return False
+        if request.photo_disabled:
+            from .photo_binding import bind_photo
+
+            request = bind_photo(request, entry.entry_id, entry.spread_sources, entry.original_path)
         result = process_document_page(original, request)
         if committed.fingerprint_image(result.image) != committed.current_fingerprint:
             return False

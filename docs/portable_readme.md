@@ -44,6 +44,15 @@ positive limit with `--max-input-pixels`.
 
 ## GUI sessions and processing
 
+Use **File → Save project as…** to make a portable `.uniscan` snapshot, and
+**Open project…** to edit a separate working copy. A project may contain full
+original photographs even if the exported pages are cropped. Keep it private.
+
+For new camera imports open **Correct page** and adjust the photo correction
+switches under Page waves, Deskew, Lighting and Layout. In Boundaries select
+**Use full photograph** to work on the archived frame. To keep both versions,
+use **File → Append original spread as a new page**.
+
 Processing is local. Recoverable GUI sessions and the processing cache are stored under
 `%LOCALAPPDATA%\UniScan`. Only one UniScan process can own the shared autosave session at a time;
 a second instance exits with a clear startup error instead of writing the same state concurrently.

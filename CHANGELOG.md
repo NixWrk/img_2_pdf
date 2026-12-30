@@ -4,6 +4,15 @@ All notable changes to UniScan are documented here. The project follows Semantic
 
 ## [Unreleased]
 
+- Rebuild a prepared camera leaf from the archived frame. Operators can switch
+  off automatic waves, tilt, tone or framing while retaining their editor settings.
+  Store leaf identity independently of document order for project and CLI replay.
+- Keep Automatic and UVDoc active while adjusting manual row and column guides.
+  Retain full photographs when importing proofs and support appending an editable copy.
+- Save and open portable projects, retain per-page undo and redo across restarts,
+  save named PDF profiles and verify applied session recipes with `replay-session`.
+- Process independent pages with up to two workers, then apply shared book layout
+  in document order.
 - Add an automatic full-frame layout that enlarges undersized scans up to 2×
   and preserves larger pages at native resolution. Default the desktop PDF
   dialog to lossless and optimize PNG compression for larger finished pages.

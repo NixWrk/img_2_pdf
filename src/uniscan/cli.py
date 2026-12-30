@@ -63,6 +63,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     doctor_parser.add_argument("--json", action="store_true", help="Write machine-readable JSON.")
 
+    replay_parser = subparsers.add_parser(
+        "replay-session",
+        help="Reprocess committed GUI recipes and verify every page against its saved fingerprint.",
+    )
+    replay_parser.add_argument("--session", required=True, type=Path, help="Saved autosave.json.")
+    replay_parser.add_argument(
+        "--images-dir",
+        "--output",
+        required=True,
+        type=Path,
+        help="New directory for verified PNGs.",
+    )
+
     convert_parser = subparsers.add_parser(
         "convert",
         help="Process image/PDF inputs and write one merged PDF.",
@@ -446,6 +459,16 @@ def main(argv: list[str] | None = None) -> int:
         from uniscan import __version__
 
         print(__version__)
+        return 0
+    if args.command == "replay-session":
+        from uniscan.tools.session_replay import replay_session
+
+        try:
+            count = replay_session(args.session, args.images_dir)
+        except (ValueError, RuntimeError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        print(f"Verified and wrote {count} pages to {args.images_dir}")
         return 0
     if args.command == "photo-book":
         from uniscan.tools.photo_proofs import photo_proofs

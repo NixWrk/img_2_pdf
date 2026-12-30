@@ -44,11 +44,11 @@ reports, CI, a portable Windows build, and deterministic crop/geometry benchmark
 
 - [x] Phase 1 — automatic geometry and its regression corpus.
 - [x] Phase 2 — core content boxes, page layout, cleanup, and diagnostics.
-- [ ] Phase 3 — controller, cache, and applied recipe are complete; bounded worker pool remains.
+- [x] Phase 3 — controller, cache, applied recipes and bounded page workers.
 - [ ] Phase 4 — exception-focused review GUI.
 - [ ] Phase 5 — streamed GUI PDF import is complete; large-job/UI virtualization work remains.
 - [ ] Phase 6 — schema migration, fingerprint validation, and single-writer locking are complete;
-  explicit project lifecycle, retention, and presets remain.
+  portable projects, page history and PDF profiles are available. Retention and naming templates remain.
 - [ ] Phase 7 — real-document validation and personal release.
 - [ ] Phase 8 — geometry stage order, single-resample geometry, and operator control over model
   decisions.
@@ -132,7 +132,8 @@ Goal: remove processing-policy duplication and make previews trustworthy.
 Implementation status: the shared request/result controller, canonical stage ordering, bounded
 dependency-aware disk cache, and versioned per-page applied recipe/diagnostics are implemented for
 batch CLI and GUI preview/apply. GUI export preserves the exact committed pixels and verifies their
-fingerprint after session restore. A bounded multi-page worker pool remains.
+fingerprint after session restore. The GUI controller overlaps two independent pages when
+estimated scratch space allows it. Book layout waits for the full group.
 
 1. [x] Introduce a GUI-independent page-processing request/result model.
 2. [x] Route GUI preview/apply and headless conversion through the same ordered stages and diagnostics
@@ -140,7 +141,7 @@ fingerprint after session restore. A bounded multi-page worker pool remains.
 3. [x] Persist the applied processing recipe/evidence plus manual boundary and dewarp metadata.
 4. [x] Add stage fingerprints and a bounded disk cache. Editing a late cleanup stage must not rerun
    page detection or dewarp; changing page geometry must invalidate downstream stages.
-5. Add bounded worker-pool processing with deterministic output order and cancellation.
+5. [x] Add bounded worker-pool processing with deterministic output order and cancellation.
 
 Exit criteria: identical inputs/settings produce equivalent pixels in full preview, Apply, and
 CLI; GUI export preserves the applied pixels across restart; repeated previews reuse valid stages;

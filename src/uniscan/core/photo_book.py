@@ -6,12 +6,109 @@ stay whole and the caller keeps the original frame for side-by-side review.
 
 from __future__ import annotations
 
+from contextvars import ContextVar
+from typing import NamedTuple
+
 import cv2
 import numpy as np
 from uniscan.core.axis_guides import refine_axes
-from uniscan.core.photo_level import caption_slope, draft_map, level_map, square_columns, table_map
+from uniscan.core.photo_level import (
+    _recheck,
+    caption_slope,
+    draft_map,
+    level_map,
+    square_columns,
+    table_map,
+)
 from uniscan.core.photo_lines import tight_fold_map, title_map
 from uniscan.core.photo_zones import clear_backing, clear_scene, outside_wedges, strengthen
+
+
+class _Stages(NamedTuple):
+    waves: bool = True
+    tilt: bool = True
+    tone_adjust: bool = True
+    layout: bool = True
+
+
+_stages = ContextVar("photo_stages", default=_Stages())
+
+
+def render_photo_leaf(
+    source: np.ndarray,
+    *,
+    leaf: int,
+    waves: bool = True,
+    tilt: bool = True,
+    tone_adjust: bool = True,
+    layout: bool = True,
+) -> np.ndarray:
+    """Render the whole photo (0) or an explicitly selected proposed side (1/2)."""
+    if leaf not in (0, 1, 2):
+        raise ValueError("Expected 0 (whole), 1 (left) or 2 (right)")
+    stages = _Stages(waves, tilt, tone_adjust, layout)
+    if not leaf and not any(stages):
+        return source.copy()
+    token = _stages.set(stages)
+    try:
+        pages, _ = propose(source)
+        if leaf:
+            if len(pages) != 2:
+                raise ValueError("No proposed photo pair for the selected side")
+            return pages[leaf - 1]
+        if len(pages) == 1:
+            return pages[0]
+        return _frame(_strengthen(source, natural=True))
+    finally:
+        _stages.reset(token)
+
+
+def _strengthen(page, *, natural=False):
+    return strengthen(page, natural=natural) if _stages.get().tone_adjust else page
+
+
+def _paper(raw, *, has_spine=False):
+    return tone(raw, has_spine=has_spine) if _stages.get().tone_adjust else raw
+
+
+def _without_tilt(field, shape):
+    """Remove the global linear drift from a combined inverse map, retaining bends."""
+    if field is None:
+        return None
+    h, w = shape
+    py, px = (field.shape[0] - h) // 2, (field.shape[1] - w) // 2
+    core = field[py : py + h, px : px + w]
+    result = field.copy()
+    for axis, length, pad in ((0, h, py), (1, w, px)):
+        pos = np.arange(length) - (length - 1) / 2
+        drift = core.mean(axis=1 - axis, dtype=np.float64)
+        slope = (pos @ drift) / (pos @ pos)
+        slope[1 - axis] -= 1
+        delta = (np.arange(field.shape[axis]) - pad - (length - 1) / 2)[:, None] * slope
+        result -= delta[:, None] if axis == 0 else delta
+    # A pure deskew can leave an empty padded identity map.
+    inner = result[py : py + h, px : px + w]
+    if (
+        np.max(abs(inner[:, :, 0] - np.arange(w))) < 0.01
+        and np.max(abs(inner[:, :, 1] - np.arange(h)[:, None])) < 0.01
+    ):
+        return None
+    dx = np.diff(result, axis=1)[:-1]
+    dy = np.diff(result, axis=0)[:, :-1]
+    area = dx[:, :, 0] * dy[:, :, 1] - dx[:, :, 1] * dy[:, :, 0]
+    if np.isfinite(area).all() and area.min() >= 0.4 and area.max() <= 2.2:
+        return result
+
+
+def _correction(gray, gutter, uncertain):
+    stages = _stages.get()
+    if not stages.waves:
+        return _recheck(gray, None) if stages.tilt else None
+    field = draft_map(gray, gutter) if uncertain else level_map(gray, zones=True, gutter=gutter)
+    field = refine_axes(gray, field)
+    if gutter:
+        field = tight_fold_map(gray, field, gutter)
+    return field if stages.tilt else _without_tilt(field, gray.shape)
 
 
 def _rim(page, inside=None):
@@ -88,11 +185,10 @@ def _level(source, grid, small, paper, *, gutter=None, natural=0.0, uncertain=Fa
     preview = cv2.resize(paper, (900, round(h * 900 / w)), interpolation=cv2.INTER_AREA)
     shape = preview.shape[:2]
     gray = cv2.cvtColor(preview, cv2.COLOR_BGR2GRAY)
-    field = draft_map(gray, gutter) if uncertain else level_map(gray, zones=True, gutter=gutter)
-    field = refine_axes(gray, field)
-    if gutter:
-        field = tight_fold_map(gray, field, gutter)
+    field = _correction(gray, gutter, uncertain)
     if field is None:
+        if not _stages.get().tone_adjust:
+            return paper
         if natural:
             mixed = _mix_paper(_sample(source, grid, small), paper, natural, oblique)
             return clear_scene(mixed, small, grid) if oblique else mixed
@@ -107,6 +203,9 @@ def _level(source, grid, small, paper, *, gutter=None, natural=0.0, uncertain=Fa
     # Interpolating source coordinates here avoids blurring the actual letters.
     composed = cv2.remap(grid, coords, None, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
     raw = _sample(source, composed, small)
+    if not _stages.get().tone_adjust:
+        raw[~inside] = 255
+        return raw
     result = tone(raw, has_spine=bool(gutter))
     if natural:
         result = _mix_paper(raw, result, natural, oblique)
@@ -196,7 +295,9 @@ def _portrait(source, small):
         np.linspace(x0, x1 - 1, 1510), np.linspace(y0, y1 - 1, round(1510 * (y1 - y0) / (x1 - x0)))
     )
     grid = np.float32(np.stack((X, Y), axis=2))
-    return _frame(_level(source, grid, small, tone(_sample(source, grid, small))), center_ink=True)
+    return _frame(
+        _level(source, grid, small, _paper(_sample(source, grid, small))), center_ink=True
+    )
 
 
 def _preview(source):
@@ -271,6 +372,23 @@ def _soften_paper(leaf):
 
 
 def _plates(pages):
+    if not _stages.get().layout:
+        result = []
+        for page in pages:
+            slope = caption_slope(page) if _stages.get().tilt else 0
+            if not slope:
+                result.append(page)
+                continue
+            h, w = page.shape[:2]
+            matrix = cv2.getRotationMatrix2D((w / 2, h / 2), np.degrees(np.arctan(slope)), 1)
+            size = np.ceil(abs(matrix[:, :2]) @ [w, h]).astype(int)
+            matrix[:, 2] += (size - [w, h]) / 2
+            result.append(
+                cv2.warpAffine(
+                    page, matrix, tuple(size), flags=cv2.INTER_CUBIC, borderValue=(255, 255, 255)
+                )
+            )
+        return result
     # Keep both plates at one scale. Extend with white, never trim the
     # opposite margin to move a subject towards the centre.
     offsets = [_plate_offset(page) for page in pages]
@@ -282,7 +400,7 @@ def _plates(pages):
         canvas = np.full((2480, 1748, 3), 255, np.uint8)
         x, y = round(874 - (w / 2 + ox) * ratio), round(1240 - (h / 2 + oy) * ratio)
         size = round(w * ratio), round(h * ratio)
-        slope = caption_slope(page)
+        slope = caption_slope(page) if _stages.get().tilt else 0
         if slope:
             # Keep the whole engraving rigid. Protect all four corners.
             matrix = cv2.getRotationMatrix2D(
@@ -310,6 +428,8 @@ def _plates(pages):
 
 
 def _frame(image, *, center_ink=False):
+    if not _stages.get().layout:
+        return image.copy()
     h, w = image.shape[:2]
     W, H = (1748, 2480) if h >= w else (2480, 1748)
     ratio = min((W - 280) / w, (H - 320) / h)
@@ -719,16 +839,35 @@ def _table(source, small):
     y_stop = min(h, int(y2 + 0.045 * h))
     x_start = max(0, round(x1 - 0.20 * w))
     x_stop = min(w, round(x2 + 0.07 * w))
+    stages = _stages.get()
+    if stages.waves and not stages.tilt:
+        xy = _without_tilt(xy, (h, w))
+    if not stages.waves or xy is None:
+        y, x = np.indices((h, w), np.float32)
+        xy = np.stack((x, y), axis=2)
     grid = xy[y_start:y_stop, x_start:x_stop]
     scale = min(3.0, source.shape[1] / w)
     grid = cv2.resize(grid, None, fx=scale, fy=scale, interpolation=cv2.INTER_LINEAR)
     grid = np.ascontiguousarray(np.rot90(grid, 1 if high > low else -1))
-    paper = tone(_sample(source, grid, small))
-    field = table_map(paper)
+    paper = _paper(_sample(source, grid, small))
+    field = table_map(paper) if stages.waves else None
+    if field is not None and not stages.tilt:
+        field = _without_tilt(field, paper.shape[:2])
+    if not stages.waves and stages.tilt:
+        field = _recheck(cv2.cvtColor(paper, cv2.COLOR_BGR2GRAY), None)
+    if field is not None and not stages.waves:
+        inside = (
+            (field[:, :, 0] >= 0)
+            & (field[:, :, 0] < grid.shape[1])
+            & (field[:, :, 1] >= 0)
+            & (field[:, :, 1] < grid.shape[0])
+        )
     if field is not None:
         grid = cv2.remap(grid, field, None, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-        paper = tone(_sample(source, grid, small))
-    return _frame(_rim(paper))
+        paper = _paper(_sample(source, grid, small))
+        if not stages.waves:
+            paper[~inside] = 255
+    return _frame(_rim(paper) if stages.tone_adjust else paper)
 
 
 def _spread_risk(leaves):
@@ -760,6 +899,53 @@ def _spread_risk(leaves):
         return "missing_detail"
     if crowded:
         return "crowded_edge"
+
+
+def _leaf_view(grid):
+    """Keep the original cut. Extend columns to omit boundary straightening."""
+    stages = _stages.get()
+    if stages.waves and stages.tilt:
+        return grid
+    h, w = grid.shape[:2]
+    x = np.linspace(-1, 1, w)
+    edges = grid[[0, -1], :, 1]
+    slopes = (edges @ x) / (x @ x)
+    trend = slopes[:, None] * x
+    bend = edges - trend
+    # A straight output boundary preserves waves in the sampled source.
+    change = np.zeros_like(edges)
+    if not stages.waves:
+        change -= bend
+    if not stages.tilt:
+        change -= trend
+    change[0] -= change[0].max()
+    change[1] -= change[1].min()
+    direction = grid[-1] - grid[0]
+    if np.min(direction[:, 1]) <= 0:
+        raise ValueError("Unsafe photo leaf direction")
+    offsets = change[:, :, None] * (direction / direction[:, 1:])
+    result = grid + np.linspace(offsets[0], offsets[1], h, dtype=np.float32)
+    if not _valid_grid(result):
+        raise ValueError("Unsafe photo leaf geometry")
+    return result
+
+
+def _title(leaf):
+    stages = _stages.get()
+    if not stages.waves:
+        return None
+    coords = title_map(leaf)
+    return coords if stages.tilt else _without_tilt(coords, leaf.shape[:2])
+
+
+def _support_mask(im, grid, small):
+    outside = cv2.remap(
+        small,
+        (2 * grid[:, :1] - grid[:, 912:1248:14]).astype("float32"),
+        None,
+        cv2.INTER_LINEAR,
+    )
+    return support(cv2.resize(im, (940, 1320), interpolation=cv2.INTER_AREA), outside)
 
 
 def _primary(source: np.ndarray) -> tuple[list[np.ndarray], str]:
@@ -811,13 +997,7 @@ def _primary(source: np.ndarray) -> tuple[list[np.ndarray], str]:
         if right:
             grid = grid[:, ::-1]
             im = im[:, ::-1]
-        outside = cv2.remap(
-            small,
-            (2 * grid[:, :1] - grid[:, 912:1248:14]).astype("float32"),
-            None,
-            cv2.INTER_LINEAR,
-        )
-        cover = support(cv2.resize(im, (940, 1320), interpolation=cv2.INTER_AREA), outside)
+        cover = _support_mask(im, grid, small)
         covers.append(cover)
         result = tone(im, has_spine=True)
         if cover is not None:
@@ -829,25 +1009,44 @@ def _primary(source: np.ndarray) -> tuple[list[np.ndarray], str]:
             ] = 255
             reason = "support_occlusion"
         leaves.append(result[:, ::-1] if right else result)
+    # Classify the original automatic cut even when displaying raw paper.
     risk = _spread_risk(leaves)
     if risk == "missing_detail":
         return [_frame(source)], risk
     if reason == "support_occlusion":
+        stages = _stages.get()
         for idx, (leaf, cover) in enumerate(zip(leaves, covers, strict=True)):
-            coords = title_map(leaf)
-            if coords is None:
+            grid = None
+            if not (stages.waves and stages.tilt and stages.tone_adjust):
+                grid = _leaf_view(leaf_grid(t, b, x, k, bool(idx), mat))
+                raw = _sample(source, grid, small)
+                leaf = _paper(raw, has_spine=True)
+                if stages.tone_adjust:
+                    cover = (
+                        _support_mask(raw[:, ::-1], grid[:, ::-1], small)
+                        if idx
+                        else _support_mask(raw, grid, small)
+                    )
+            coords = _title(leaf)
+            if grid is None and coords is None:
                 continue
-            grid = leaf_grid(t, b, x, k, bool(idx), mat)
-            grid = cv2.remap(grid, coords, None, cv2.INTER_LINEAR)
-            result = tone(_sample(source, grid, small), has_spine=True)
-            if cover is not None:
+            if coords is not None:
+                if grid is None:
+                    grid = leaf_grid(t, b, x, k, bool(idx), mat)
+                grid = cv2.remap(grid, coords, None, cv2.INTER_LINEAR)
+                leaf = _paper(_sample(source, grid, small), has_spine=True)
+            if cover is not None and stages.tone_adjust:
                 mask = cover[:, ::-1] if idx else cover
                 mask = cv2.resize(
                     mask.astype("uint8"), leaf.shape[1::-1], interpolation=cv2.INTER_NEAREST
                 )
-                result[cv2.remap(mask, coords, None, cv2.INTER_NEAREST) > 0] = 255
-            leaves[idx] = result
-        return _plates([_soften_paper(leaf) for leaf in leaves]), reason
+                if coords is not None:
+                    mask = cv2.remap(mask, coords, None, cv2.INTER_NEAREST)
+                leaf[mask > 0] = 255
+            leaves[idx] = leaf
+        return _plates(
+            [_soften_paper(leaf) for leaf in leaves] if stages.tone_adjust else leaves
+        ), reason
     faint = np.percentile(detail[150:405, 100:700], 98) < 30
     if risk:
         reason = risk
@@ -876,7 +1075,10 @@ def _primary(source: np.ndarray) -> tuple[list[np.ndarray], str]:
                 grid = _printed_edge(source, small, grid, bool(idx))
                 if not _valid_grid(grid):
                     return [_frame(source)], "invalid_grid"
-                leaf = tone(_sample(source, grid, small), has_spine=True)
+            grid = _leaf_view(grid)
+            stages = _stages.get()
+            if oblique or not (stages.waves and stages.tilt and stages.tone_adjust):
+                leaf = _paper(_sample(source, grid, small), has_spine=True)
             leaves[idx] = _level(
                 source,
                 grid,
@@ -1192,12 +1394,13 @@ def _draft_pair(source):
         )
         if not _valid_grid(grid):
             return
+        grid = _leaf_view(grid)
         raw = _sample(source, grid, small)
         result = _level(
             source,
             grid,
             small,
-            tone(raw),
+            _paper(raw),
             natural=0.57,
             uncertain=True,
             gutter="left" if right else "right",
@@ -1241,6 +1444,7 @@ def _rescue(source, reason):
         if not _valid_grid(grid):
             return
         clear = clear and _clear_cut(small, grid, right)
+        grid = _leaf_view(grid)
         raw = _sample(source, grid, small)
         if clear and not right and reason == "crowded_edge" and score > 12:
             rim = raw[:, : round(0.035 * raw.shape[1])]
@@ -1248,26 +1452,31 @@ def _rescue(source, reason):
                 left_edge = (grid[:, 0] + 0.5) * np.float32(
                     [source.shape[1] / small.shape[1], len(source) / len(small)]
                 ) - 0.5
-        leaf = tone(raw, has_spine=True)
+        leaf = _paper(raw, has_spine=True)
         if reason == "edge_content":
             # Keep rubbing, underdrawing and pencil texture. A black and
             # white mask alone cannot distinguish handwriting from age spots.
-            coords = title_map(leaf)
+            coords = _title(leaf)
             if coords is not None:
                 grid = cv2.remap(grid, coords, None, cv2.INTER_LINEAR)
                 raw = _sample(source, grid, small)
-                leaf = tone(raw, has_spine=True)
-            leaf = cv2.addWeighted(leaf, 0.56, strengthen(raw, natural=True), 0.44, 0)
+                leaf = _paper(raw, has_spine=True)
+            if _stages.get().tone_adjust:
+                leaf = cv2.addWeighted(leaf, 0.56, strengthen(raw, natural=True), 0.44, 0)
         else:
             leaf = _level(source, grid, small, leaf, gutter="left" if right else "right")
-        framed = _frame(strengthen(leaf), center_ink=True)
-        leaves.append(framed if reason == "edge_content" else clear_backing(framed))
+        framed = _frame(_strengthen(leaf), center_ink=True)
+        leaves.append(
+            framed
+            if reason == "edge_content" or not _stages.get().tone_adjust
+            else clear_backing(framed)
+        )
     if clear:
         original_marks = _pen_count(source, exclude_backdrop=True, left_edge=left_edge)
         clear = original_marks == sum(_pen_count(leaf) for leaf in leaves)
         if reason == "colour_at_fold" and not original_marks:
             clear = False
-    if not clear and reason == "crowded_edge":
+    if not clear and reason == "crowded_edge" and _stages.get().tone_adjust:
         leaves = [outside_wedges(leaf, small) for leaf in leaves]
     return leaves, "checked_margins" if clear else "check_outline"
 
@@ -1280,7 +1489,7 @@ def propose(source: np.ndarray) -> tuple[list[np.ndarray], str]:
         if retry is not None:
             return retry
     if reason in {"check_gutter", "single_page", "check_table_direction"}:
-        return [strengthen(p) for p in pages], reason
+        return [_strengthen(p) for p in pages], reason
     if reason in {"missing_detail", "resolution_or_aspect", "incomplete_surface"}:
         pair = _draft_pair(source)
         if pair:
@@ -1293,5 +1502,5 @@ def propose(source: np.ndarray) -> tuple[list[np.ndarray], str]:
         "colour_at_fold",
         "resolution_or_aspect",
     }:
-        return [_frame(strengthen(source, natural=True))], reason
+        return [_frame(_strengthen(source, natural=True))], reason
     return pages, reason

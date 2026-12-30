@@ -1486,7 +1486,7 @@ def test_undo_refuses_history_when_source_changes_outside_controller(controller)
     assert not controller.undo_edit(identity)
 
 
-def test_undo_history_is_session_only_but_restored_edit_is_persisted(controllers, processor):
+def test_undo_and_redo_survive_restart_after_processing(controllers, processor):
     create, _root = controllers
     controller = create()
     (identity,) = add(controller)
@@ -1503,7 +1503,10 @@ def test_undo_history_is_session_only_but_restored_edit_is_persisted(controllers
     restored = create()
     assert restored.recipe(identity).shadow_strength == 0.3
     assert identity in restored.drafts
-    assert not restored.can_undo(identity) and not restored.undo_edit(identity)
+    assert restored.can_undo(identity) and restored.can_redo(identity)
+    assert restored.redo_edit(identity)
+    assert identity not in restored.drafts
+    assert restored.recipe(identity).shadow_strength == 0.8
     assert not restored.can_undo("unknown") and not restored.undo_edit("unknown")
 
 

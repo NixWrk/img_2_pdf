@@ -45,6 +45,22 @@ def _scatter(page):
     return np.std((page[ys, 401:499] < 128).argmax(axis=1))
 
 
+def test_automatic_axes_survive_manual_refinement_and_replay():
+    from uniscan.core.geometry import compose_backward_maps, render_backward_map
+    from uniscan.core.processing import process_document_page
+
+    image = cv2.cvtColor(_bow(_sheet(), 18), cv2.COLOR_GRAY2BGR)
+    _, base, grid = dewarp_document_with_map(image, method="auto")
+    assert base.reason == "page_axis_guides"
+    model = DewarpModel("textline", ((0.0, 0.0), (0.5, 0.01), (1.0, 0.0)), source="user")
+    manual = dewarp_model_backward_map(grid.output_size, model)
+    expected = render_backward_map(image, compose_backward_maps(grid, manual))
+    request = PageProcessingRequest(dewarp_method="auto", dewarp_model=model)
+    actual = process_document_page(image, request)
+    assert actual.diagnostics.dewarp.reason == "page_axis_guides_with_user_adjustment"
+    np.testing.assert_array_equal(actual.image, expected)
+
+
 @pytest.mark.parametrize("amp", [-23, 18])
 def test_both_axes_preserve_corner_notes_and_replay(amp):
     raw = _bow(_sheet(), amp)

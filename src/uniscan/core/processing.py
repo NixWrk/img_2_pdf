@@ -37,6 +37,7 @@ from .dewarp import (
     dewarp_document,
     dewarp_document_with_map,
 )
+from .photo_recipe import PhotoInput
 from .geometry import (
     BackwardMap,
     compose_backward_maps,
@@ -110,6 +111,8 @@ class PageProcessingRequest:
     page_dpi: int = 300
     page_margin_mm: float = 10.0
     book_profile: tuple[float, float] | None = field(default=None, kw_only=True)
+    photo_disabled: tuple[str, ...] = field(default=(), kw_only=True)
+    photo_input: PhotoInput | None = field(default=None, kw_only=True, repr=False, compare=False)
     horizontal_alignment: str = "center"
     vertical_alignment: str = "center"
     lighting_diagnostics: bool = False
@@ -439,6 +442,11 @@ def process_document_page(
     """Run orientation, dewarp, deskew, cleanup, and layout in the canonical order."""
     if image.size == 0:
         raise ValueError("Cannot process an empty page image.")
+    if request.photo_disabled:
+        _cancelled(request)
+        if request.photo_input is None:
+            raise ValueError("Photo adjustments require the original photograph")
+        image = request.photo_input.render(request.photo_disabled, request.stage_cache)
     turn = validate_manual_rotation(request.manual_rotation_degrees)
     shadow_strength, shadow_protected_region = normalize_shadow_options(
         request.shadow_strength, request.shadow_protected_region
@@ -451,7 +459,8 @@ def process_document_page(
     cache_safe_after_dewarp = not _uses_unidentified_uvdoc(request)
     upstream_key = ""
     if cache is not None:
-        upstream_key = request.source_fingerprint or cache.fingerprint_image(image)
+        fingerprint = None if request.photo_disabled else request.source_fingerprint
+        upstream_key = fingerprint or cache.fingerprint_image(image)
 
     _cancelled(request)
     oriented, orientation, upstream_key = _run_stage(
@@ -558,7 +567,11 @@ def process_document_page(
                     method="auto", applied=False, reason="orientation_uncertain"
                 )
             options = {
-                "method": request.dewarp_method,
+                "method": (
+                    "textline"
+                    if hold_geometry and request.dewarp_method == "auto"
+                    else request.dewarp_method
+                ),
                 "uvdoc_cache_home": request.uvdoc_cache_home,
                 "auto_use_uvdoc": request.auto_dewarp_uvdoc,
                 "auto_use_uvdoc_grid": request.auto_dewarp_uvdoc_grid,
@@ -581,7 +594,7 @@ def process_document_page(
             options={
                 "method": request.dewarp_method,
                 "model": asdict(request.dewarp_model) if request.dewarp_model is not None else None,
-                "axis_guides": 1,
+                "axis_guides": 3,
                 "auto_uvdoc": request.auto_dewarp_uvdoc,
                 "auto_uvdoc_grid": request.auto_dewarp_uvdoc_grid,
                 "hold_geometry": hold_geometry,
@@ -689,7 +702,16 @@ def process_document_page(
     if active_geometry_count == 0:
         geometry_output = oriented
         geometry_resample_count = 0
-    elif active_geometry_count == 1 and ruled is None:
+    elif (
+        active_geometry_count == 1
+        and ruled is None
+        and not (
+            request.dewarp_model is not None
+            and dewarp_map is not None
+            and request.dewarp_method in ("auto", "uvdoc")
+            and dewarp.applied
+        )
+    ):
         # Each individual implementation already performs exactly one sample.
         if perspective_active:
             geometry_output = geometry_preview
