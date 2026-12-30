@@ -1,4 +1,4 @@
-"""Quality adjustments are confined to the final, fixed paper size."""
+"""Fixed paper layouts and full-frame resolution normalization."""
 
 import cv2
 import numpy as np
@@ -47,6 +47,58 @@ def test_keep_source_bypasses_enlargement_and_warnings():
     result, info = layout_document_page(image, method="none", preserve_marks=True)
     assert result is image and info.sampling == "source"
     assert info.effective_dpi is None and not info.warnings
+
+
+@pytest.mark.parametrize("transpose", [True, False])
+@pytest.mark.parametrize("height, expected", [(300, 600), (1800, 2480), (2480, 2480), (3200, 3200)])
+def test_auto_resolution_keeps_full_frame_and_never_reduces(transpose, height, expected):
+    page = _scan(height)
+    if transpose:
+        page = page.swapaxes(0, 1)
+    original = page.copy()
+    result, info = layout_document_page(page, method="auto", dpi=300)
+    assert max(result.shape[:2]) == expected
+    assert min(result.shape[:2]) == round(expected * 0.7)
+    assert (info.target_height, info.target_width) == result.shape[:2]
+    assert info.applied == (height < expected)
+    assert bool(info.warnings) == (height == 300)
+    assert info.content_box.width == page.shape[1] and info.content_box.height == page.shape[0]
+    assert result[4, 4, 0] > result[4, 4, 2] + 100
+    assert result[-1, -1].max() <= 180
+    if height >= expected:
+        assert result is page and info.sampling == "source"
+    np.testing.assert_array_equal(page, original)
+
+
+def test_auto_resolution_obeys_dpi_binary_strokes_and_pixel_budget():
+    page = np.full((760, 570), 255, np.uint8)
+    page[:, -1] = 0
+    output, info = layout_document_page(page, method="auto", dpi=120)
+    assert output.shape == (992, 744)
+    assert info.sampling == "nearest" and output[:, -1].max() == 0
+    assert not cv2.countNonZero(cv2.inRange(output, 1, 254))
+    almost = output[:-1]
+    assert layout_document_page(almost, method="auto", dpi=120)[0] is almost
+    with pytest.raises(ValueError, match="safe output limit"):
+        layout_document_page(page, method="auto", dpi=120, max_pixels=500_000)
+
+
+def test_auto_resolution_batch_reports_actual_scale(tmp_path):
+    paths = [tmp_path / f"{n}.png" for n in (300, 3000)]
+    for path in paths:
+        assert imwrite_unicode(path, _scan(int(path.stem)))
+    result = run_batch_pipeline(
+        inputs=paths,
+        output_pdf=tmp_path / "output.pdf",
+        page_layout="auto",
+        lens_mode="none",
+        detect_document=False,
+        output_pdf_dpi=300,
+    )
+    small, large = result.pages
+    assert small.sampling == "detail_upscale" and small.layout_scale == 2
+    assert small.review_reasons.count("low_source_resolution") == 1
+    assert large.sampling == "source" and large.layout_scale == 1
 
 
 @pytest.mark.parametrize("scale", [0.5, 2.0])

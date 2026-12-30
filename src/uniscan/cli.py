@@ -215,7 +215,8 @@ def main(argv: list[str] | None = None) -> int:
         "--page-layout",
         choices=PAGE_LAYOUT_CHOICES,
         default=None,
-        help="Paper size (A5 for book, otherwise none). Use none to keep source dimensions.",
+        help="Paper size (A5 for book, otherwise none). Auto enlarges small pages up to 2x "
+        "toward 210 mm at output DPI and keeps larger pages intact. None keeps all dimensions.",
     )
     convert_parser.add_argument(
         "--page-margin-mm",

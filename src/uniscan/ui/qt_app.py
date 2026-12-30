@@ -60,6 +60,7 @@ from uniscan.core.cleanup import (
     DESPECKLE_STRONG,
 )
 from uniscan.core.dewarp import DewarpModel
+from uniscan.core.layout import auto_resolution_limits
 from uniscan.core.preprocess import PreprocessSettings
 from uniscan.core.processing import PageProcessingRequest, process_document_page
 from uniscan.core.spread import detect_spread_gutter
@@ -1807,13 +1808,21 @@ class UniScanWindow(QMainWindow):
                 advanced=True,
             )
         elif stage == "layout":
-            choice(
+            paper = choice(
                 "Paper",
                 request.page_layout,
-                [("Keep source", "none"), ("A4", "a4"), ("A5", "a5"), ("Letter", "letter")],
+                [
+                    ("Keep source", "none"),
+                    ("Auto · enlarge small pages", "auto"),
+                    ("A4", "a4"),
+                    ("A5", "a5"),
+                    ("Letter", "letter"),
+                ],
                 lambda value: self._change(page_layout=value),
             )
-            number(
+            note = QLabel()
+            self.stage_form.addRow(note)
+            margins = number(
                 "Margins (mm)",
                 request.page_margin_mm,
                 0,
@@ -1821,7 +1830,7 @@ class UniScanWindow(QMainWindow):
                 1,
                 lambda value: self._change(page_margin_mm=value),
             )
-            number(
+            dpi = number(
                 "Output DPI",
                 request.page_dpi,
                 72,
@@ -1829,20 +1838,36 @@ class UniScanWindow(QMainWindow):
                 25,
                 lambda value: self._change(page_dpi=int(value)),
             )
-            choice(
+            horizontal = choice(
                 "Horizontal position",
                 request.horizontal_alignment,
                 [("Left", "left"), ("Center", "center"), ("Right", "right")],
                 lambda value: self._change(horizontal_alignment=value),
                 advanced=True,
             )
-            choice(
+            vertical = choice(
                 "Vertical position",
                 request.vertical_alignment,
                 [("Top", "top"), ("Center", "center"), ("Bottom", "bottom")],
                 lambda value: self._change(vertical_alignment=value),
                 advanced=True,
             )
+
+            def describe_layout():
+                auto = paper.currentData() == "auto"
+                for widget in (margins, horizontal, vertical):
+                    widget.setEnabled(not auto)
+                note.setVisible(auto)
+                if auto:
+                    threshold, target = auto_resolution_limits(int(dpi.value()))
+                    note.setText(
+                        f"If the long edge is below {threshold:,} px, enlarge it toward "
+                        f"{target:,} px, up to 2×. Keep larger pages at their original resolution."
+                    )
+
+            paper.currentIndexChanged.connect(describe_layout)
+            dpi.valueChanged.connect(describe_layout)
+            describe_layout()
         else:
             if not entry or not entry.recovery_required:
                 action("Process selected pages", self._process_automatically)
@@ -1956,6 +1981,7 @@ class UniScanWindow(QMainWindow):
                     "detail_reduce": "Reduced with edge refinement",
                     "area": "Reduced",
                     "cubic": "Enlarged",
+                    "nearest": "Enlarged · two-tone",
                     "source": "Original size",
                 }
                 mode = labels.get(str(layout.get("sampling")), "Original size")
@@ -2860,16 +2886,16 @@ class UniScanWindow(QMainWindow):
         form = dialog.form
         profile = QComboBox()
         profile.setAccessibleName("PDF profile")
-        profile.addItem("For sharing", 85)
         profile.addItem("Lossless", None)
+        profile.addItem("For sharing", 85)
         form.addRow("Profile", profile)
         description = QLabel()
 
         def describe_profile():
             description.setText(
-                "JPEG quality 85 for a smaller file."
+                "JPEG quality 85. Fine details may change."
                 if profile.currentData()
-                else "Preserves the pixels in each finished page."
+                else "Compresses finished pages without changing pixels or resolution."
             )
 
         describe_profile()

@@ -191,17 +191,61 @@ def imread_unicode(
         return None
 
 
+_COMPACT_PNG_MIN_BYTES = 128 * 1024
+
+
+def _smaller_png(image: np.ndarray, baseline_bytes: int) -> np.ndarray | None:
+    """Keep the original encoding if adaptive PNG filters cost more on a noisy page."""
+    if baseline_bytes < _COMPACT_PNG_MIN_BYTES:
+        return None
+    ok, candidate = cv2.imencode(".png", image, [cv2.IMWRITE_PNG_COMPRESSION, 3])
+    return candidate if ok and candidate.nbytes < baseline_bytes else None
+
+
+def compact_page_snapshot(path: Path) -> None:
+    """Optimize an internal PNG for export. Never write through a session hard link."""
+    size = path.stat().st_size
+    if size < _COMPACT_PNG_MIN_BYTES:
+        return
+    # Session images are plain OpenCV PNGs. Skip higher bit depths that
+    # Pillow may convert to 8-bit RGB when loading.
+    with path.open("rb") as stream:
+        header = stream.read(26)
+    if (
+        len(header) < 26
+        or not header.startswith(b"\x89PNG\r\n\x1a\n")
+        or header[24] != 8
+        or header[25] not in (0, 2, 6)
+    ):
+        return
+    image = imread_unicode(path, preserve_channels=True)
+    if image is None:
+        raise RuntimeError(f"Cannot read page snapshot: {path}")
+    candidate = _smaller_png(image, size)
+    if candidate is not None and not _write_encoded(path, candidate):
+        raise OSError(f"Cannot write page snapshot: {path}")
+
+
 def imwrite_unicode(
     path: Path,
     image: np.ndarray,
     *,
     params: Sequence[int] | None = None,
+    compact_png: bool = False,
 ) -> bool:
     """Atomically write an image using a unicode-safe encoded byte buffer."""
     ext = path.suffix.lower() or ".png"
     ok, buf = cv2.imencode(ext, image, list(params) if params is not None else [])
     if not ok:
         return False
+    if compact_png and ext == ".png" and params is None:
+        candidate = _smaller_png(image, buf.nbytes)
+        if candidate is not None:
+            buf = candidate
+    return _write_encoded(path, buf)
+
+
+def _write_encoded(path: Path, buf: np.ndarray) -> bool:
     temporary_path: Path | None = None
     try:
         # The destination may already be near the Windows path or component limit.

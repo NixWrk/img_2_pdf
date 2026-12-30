@@ -79,7 +79,7 @@ Important defaults and controls:
 | Detection failure | keep the unchanged page by default; `--strict-detect` fails the whole atomic job |
 | Geometry | `--orientation none`, `--deskew none`, and `--dewarp none` by default |
 | Book spreads | `--two-page` splits only when a confident central gutter is detected |
-| Layout | `--page-layout` defaults to `a5` for Book and `none` otherwise. A5/A4/Letter default to 10 mm margins and centred placement |
+| Layout | `--page-layout` defaults to `a5` for Book and `none` otherwise. `auto` enlarges small pages. A5/A4/Letter default to 10 mm margins and centred placement |
 | Cleanup detail | binarization and despeckle default to `none`; local window defaults to 31 |
 | Images | disabled unless `--images-dir` is set; format defaults to PNG |
 | PDF compression | lossless by default; `--pdf-jpeg-quality 1..100` opts into JPEG embedding |
@@ -107,13 +107,23 @@ physical scale of an unlaid-out input PDF. Changing only output DPI changes the 
 For `--page-layout a5|a4|letter`, output DPI controls pixel dimensions while the requested paper
 size remains fixed.
 
+`--page-layout auto` preserves the full frame. It targets a 210 mm long edge at output
+DPI and enlarges only pages below 80% of that target, up to 2×. At 300 DPI the threshold
+is 1,984 pixels and the target is 2,480 pixels. Pages above the threshold retain their
+dimensions. Physical sizes can differ. The report records scale, sampling, effective DPI
+and a warning for very low source detail. Use `none` to skip this step entirely.
+
+For PNG outputs of at least 128 KiB, UniScan compares the default lossless encoding
+with adaptive PNG compression at level 3 and keeps the smaller file. Lossless PDF
+assembly uses the same page pixels. The saving depends on the scan.
+
 ### Geometry and cleanup stages
 
 Boundary detection/perspective and spread splitting happen first. When a forced 90/180/270
 orientation is configured with `--two-page`, that known rotation is applied before the spread
 decision. The desktop editor and headless converter share `process_document_page()`.
 It applies orientation, page dewarping, small-angle deskew, lighting correction, cleanup
-and optional A5, A4 or Letter layout in that order. The editor applies an additional manual
+and optional auto, A5, A4 or Letter layout in that order. The editor applies an additional manual
 quarter turn just before layout.
 
 `--orientation auto` uses conservative non-OCR layout evidence. For a camera series whose physical

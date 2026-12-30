@@ -408,6 +408,22 @@ def test_page_row_paints_middle_elision_and_keeps_full_filename(make_window):
     )
 
 
+def test_auto_layout_enlarges_once_and_keep_source_restores_dimensions(make_window):
+    window, controller, ids = make_window(1)
+    shape = controller.entry(ids[0]).current_image.shape[:2]
+    window.correct_page.click()
+    window.stages.setCurrentIndex(STAGE_TITLES.index("Layout"))
+    paper = form_field(window.stage_form, "Paper")
+    paper.setCurrentIndex(paper.findData("auto"))
+    assert not form_field(window.stage_form, "Margins (mm)").isEnabled()
+    finish_processing(window, controller)
+    assert controller.recipe(ids[0]).page_layout == "auto"
+    assert controller.entry(ids[0]).current_image.shape[:2] == tuple(2 * x for x in shape)
+    form_field(window.stage_form, "Paper").setCurrentText("Keep source")
+    finish_processing(window, controller)
+    assert controller.entry(ids[0]).current_image.shape[:2] == shape
+
+
 @pytest.mark.parametrize("profile", ["For sharing", "Lossless"])
 def test_gui_profile_writes_expected_encoding_and_physical_size(make_window, monkeypatch, profile):
     import pypdfium2 as pdfium
@@ -417,7 +433,7 @@ def test_gui_profile_writes_expected_encoding_and_physical_size(make_window, mon
 
     def choose(dialog):
         profiles = dialog.findChild(QComboBox)
-        assert profiles.currentText() == "For sharing"
+        assert profiles.currentText() == "Lossless"
         profiles.setCurrentText(profile)
         dpi = dialog.findChild(QSpinBox)
         assert dpi.value() == 300

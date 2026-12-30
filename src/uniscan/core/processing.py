@@ -325,7 +325,14 @@ def _layout_from_dict(payload: dict[str, object]) -> PageLayoutDiagnostics:
     _strict_int(diagnostics.target_width, field_name="layout target width")
     _strict_int(diagnostics.target_height, field_name="layout target height")
     _optional_reason(diagnostics.reason, field_name="layout reason")
-    if diagnostics.sampling not in ("source", "area", "cubic", "detail_upscale", "detail_reduce"):
+    if diagnostics.sampling not in (
+        "source",
+        "area",
+        "cubic",
+        "nearest",
+        "detail_upscale",
+        "detail_reduce",
+    ):
         raise ValueError("Invalid cached sampling mode.")
     if diagnostics.effective_dpi is not None:
         _strict_int(diagnostics.effective_dpi, field_name="effective DPI", minimum=1)

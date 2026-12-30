@@ -706,7 +706,7 @@ def export_pages_as_pdf(
             for idx, page in enumerate(pages, start=1):
                 _check_cancelled(cancel_cb)
                 page_path = tmp_dir / f"{idx:05d}.png"
-                if not imwrite_unicode(page_path, page):
+                if not imwrite_unicode(page_path, page, compact_png=jpeg_quality is None):
                     raise RuntimeError(f"Failed to write temporary page image: {page_path}")
                 _check_cancelled(cancel_cb)
                 image_paths.append(page_path)
@@ -751,7 +751,7 @@ def export_pages_as_files(
             for page, output_name in zip(pages, output_names, strict=True):
                 _check_cancelled(cancel_cb)
                 staged_path = staged_dir / output_name
-                if not imwrite_unicode(staged_path, page):
+                if not imwrite_unicode(staged_path, page, compact_png=True):
                     raise RuntimeError(f"Failed to write page image: {staged_path}")
                 _check_cancelled(cancel_cb)
                 output_paths.append(output_dir / staged_path.name)
@@ -863,7 +863,7 @@ def export_image_paths_as_files(
                     image = imread_unicode(src_path)
                     if image is None:
                         raise RuntimeError(f"Cannot read source image: {src_path}")
-                    if not imwrite_unicode(staged_path, image):
+                    if not imwrite_unicode(staged_path, image, compact_png=True):
                         raise RuntimeError(f"Failed to write page image: {staged_path}")
                 _check_cancelled(cancel_cb)
                 out_paths.append(output_dir / staged_path.name)

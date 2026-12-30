@@ -8,10 +8,12 @@ import cv2
 import numpy as np
 
 PAGE_LAYOUT_NONE = "none"
+PAGE_LAYOUT_AUTO = "auto"
 PAGE_LAYOUT_A4 = "a4"
 PAGE_LAYOUT_A5 = "a5"
 PAGE_LAYOUT_LETTER = "letter"
-PAGE_LAYOUT_CHOICES = (PAGE_LAYOUT_NONE, PAGE_LAYOUT_A4, PAGE_LAYOUT_A5, PAGE_LAYOUT_LETTER)
+FIXED_LAYOUTS = (PAGE_LAYOUT_A4, PAGE_LAYOUT_A5, PAGE_LAYOUT_LETTER)
+PAGE_LAYOUT_CHOICES = (PAGE_LAYOUT_NONE, PAGE_LAYOUT_AUTO, *FIXED_LAYOUTS)
 HORIZONTAL_ALIGNMENTS = ("left", "center", "right")
 VERTICAL_ALIGNMENTS = ("top", "center", "bottom")
 DEFAULT_MAX_LAYOUT_PIXELS = 150_000_000
@@ -47,13 +49,15 @@ class PageLayoutDiagnostics:
 
     @property
     def warnings(self) -> tuple[str, ...]:
+        if self.reason == LOW_RESOLUTION_REASON:
+            return (LOW_RESOLUTION_REASON,)
         if self.effective_dpi is not None and self.effective_dpi < 120 and self.scale > 1.8:
             return (LOW_RESOLUTION_REASON,)
         return ()
 
 
 def _sample_book(crop: np.ndarray, size: tuple[int, int], scale: float) -> tuple[np.ndarray, str]:
-    """Render a fixed sheet once. Never infer missing strokes or recolour notes."""
+    """Render once. Never infer missing strokes or recolour notes."""
     if size == (crop.shape[1], crop.shape[0]):
         return crop, "source"
     enlarging = scale > 1
@@ -291,6 +295,45 @@ def book_layout_profiles(
     return profiles
 
 
+def auto_resolution_limits(dpi: int) -> tuple[int, int]:
+    """Leave pages within 20% of target alone to avoid near-identity interpolation."""
+    target = round(_PAGE_SIZE_MM[PAGE_LAYOUT_A5][1] * dpi / 25.4)
+    return round(target * 0.8), target
+
+
+def _auto_resolution(
+    image: np.ndarray, dpi: int, max_pixels: int
+) -> tuple[np.ndarray, PageLayoutDiagnostics]:
+    """Keep the entire frame. Use the long edge of A5 as an enlargement target only."""
+    height, width = image.shape[:2]
+    long_edge = max(width, height)
+    threshold, target = auto_resolution_limits(dpi)
+    scale = min(2.0, target / long_edge) if long_edge < threshold else 1.0
+    size = round(width * scale), round(height * scale)
+    if size[0] * size[1] > max_pixels:
+        raise ValueError(f"Auto layout exceeds the safe output limit of {max_pixels:,} pixels.")
+    if scale == 1:
+        output, sampling = image, "source"
+    elif _is_binary_grayscale(image):
+        output = cv2.resize(image, size, interpolation=cv2.INTER_NEAREST_EXACT)
+        sampling = "nearest"
+    else:
+        output, sampling = _sample_book(image, size, scale)
+    # A capped 2x enlargement can still fall well short of 120 ppi on A5.
+    low = scale > 1 and long_edge * 25.4 < 120 * _PAGE_SIZE_MM[PAGE_LAYOUT_A5][1]
+    return output, PageLayoutDiagnostics(
+        method=PAGE_LAYOUT_AUTO,
+        applied=scale > 1,
+        content_box=ContentBox(0, 0, width, height),
+        scale=round(scale, 6),
+        target_width=size[0],
+        target_height=size[1],
+        sampling=sampling,
+        effective_dpi=round(dpi / scale),
+        reason=LOW_RESOLUTION_REASON if low else "auto_resolution",
+    )
+
+
 def layout_document_page(
     image: np.ndarray,
     *,
@@ -328,6 +371,9 @@ def layout_document_page(
             target_height=height,
             reason="disabled",
         )
+
+    if normalized == PAGE_LAYOUT_AUTO:
+        return _auto_resolution(image, dpi, int(max_pixels))
 
     page_width_mm, page_height_mm = _PAGE_SIZE_MM[normalized]
     target_width = int(round(page_width_mm * dpi / 25.4))

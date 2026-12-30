@@ -2,6 +2,7 @@ import multiprocessing
 import os
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pypdfium2 as pdfium
 import pytest
@@ -27,6 +28,67 @@ def _pages() -> list[np.ndarray]:
     a = np.zeros((30, 50, 3), dtype=np.uint8)
     b = np.full((30, 50, 3), 220, dtype=np.uint8)
     return [a, b]
+
+
+def test_compact_exports_match_session_pixels_without_modifying_hard_link(tmp_path):
+    from uniscan.io.loaders import compact_page_snapshot, imwrite_unicode
+
+    image = np.full((1200, 900, 3), 255, np.uint8)
+    for y in range(20, 1180, 24):
+        cv2.putText(
+            image,
+            "Test 123 " * 7,
+            (8, y),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.6,
+            (30, 30, 30),
+            1,
+            cv2.LINE_AA,
+        )
+    image[0, 0] = (251, 250, 249)
+    image[-1, -1] = (252, 252, 252)
+    source = tmp_path / "session.png"
+    assert imwrite_unicode(source, image)
+    original = source.read_bytes()
+    snapshot = tmp_path / "snapshot.png"
+    os.link(source, snapshot)
+    compact_page_snapshot(snapshot)
+    assert source.read_bytes() == original
+    assert snapshot.stat().st_size < len(original)
+    [png] = export_pages_as_files([image], output_dir=tmp_path / "images")
+    assert png.read_bytes() == snapshot.read_bytes()
+    np.testing.assert_array_equal(cv2.imdecode(np.fromfile(png, np.uint8), -1), image)
+    pdf = tmp_path / "test.pdf"
+    export_pages_as_pdf([image], out_pdf=pdf)
+    with pdfium.PdfDocument(pdf) as doc:
+        page = doc[0]
+        (obj,) = page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_IMAGE])
+        bmp = obj.get_bitmap()
+        np.testing.assert_array_equal(bmp.to_numpy(), image)
+        bmp.close()
+        page.close()
+
+
+def test_larger_png_candidate_is_discarded(tmp_path, monkeypatch):
+    from uniscan.io.loaders import imwrite_unicode
+
+    noise = np.random.default_rng(42).integers(0, 256, (420, 400), dtype=np.uint8)
+    path = tmp_path / "noise.png"
+    assert imwrite_unicode(path, noise)
+    original = path.read_bytes()
+    assert len(original) > 128 * 1024
+    encode = cv2.imencode
+    attempted = []
+
+    def bigger(ext, image, params):
+        if params:
+            attempted.append(True)
+            return True, np.zeros(len(original) + 1, dtype=np.uint8)
+        return encode(ext, image, params)
+
+    monkeypatch.setattr(cv2, "imencode", bigger)
+    assert imwrite_unicode(path, noise, compact_png=True)
+    assert attempted and path.read_bytes() == original
 
 
 def _pdf_page_size(path) -> tuple[float, float]:
@@ -183,9 +245,9 @@ def test_pdf_export_checks_cancellation_immediately_after_page_encoding(
     encoded = False
     real_write = exporters.imwrite_unicode
 
-    def write_then_cancel(path, image) -> bool:
+    def write_then_cancel(path, image, **options) -> bool:
         nonlocal encoded
-        result = real_write(path, image)
+        result = real_write(path, image, **options)
         encoded = True
         return result
 
@@ -265,7 +327,7 @@ def test_file_export_failure_preserves_existing_directory(tmp_path, monkeypatch)
     keep.write_text("previous", encoding="utf-8")
     calls = 0
 
-    def fail_second_write(path, image) -> bool:
+    def fail_second_write(path, image, **options) -> bool:
         nonlocal calls
         calls += 1
         if calls == 2:
@@ -291,7 +353,7 @@ def test_file_export_failed_refresh_preserves_owned_pages_byte_for_byte(
     previous_bytes = {path.name: path.read_bytes() for path in previous_paths}
     calls = 0
 
-    def fail_second_write(path, image) -> bool:
+    def fail_second_write(path, image, **options) -> bool:
         nonlocal calls
         calls += 1
         if calls == 2:

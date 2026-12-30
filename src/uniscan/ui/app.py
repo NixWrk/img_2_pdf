@@ -185,6 +185,7 @@ SHADOW_UI_METHODS = {
 }
 PAGE_LAYOUT_UI_METHODS = {
     "Keep source page": "none",
+    "Auto (enlarge small pages)": "auto",
     "A4": "a4",
     "A5": "a5",
     "Letter": "letter",
@@ -6220,7 +6221,7 @@ class UnifiedScanApp(
             if committed is None:
                 continue
             recipe = committed.recipe
-            if recipe.page_layout in {"a4", "a5", "letter"} and recipe.page_dpi != export_dpi:
+            if recipe.page_layout != "none" and recipe.page_dpi != export_dpi:
                 paper = "Letter" if recipe.page_layout == "letter" else recipe.page_layout.upper()
                 mismatches.append(f"{entry.name} ({paper}, {recipe.page_dpi} DPI)")
         if not mismatches:

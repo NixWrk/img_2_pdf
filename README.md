@@ -100,9 +100,20 @@ export over those originals. Imports from older versions may lack that protectio
    source** to confirm it or **Correct page** to adjust the corners and other settings.
    **Next problem** jumps to a page that needs attention.
    For a book spread, open **Spread**, position the seam and choose **Create two pages**.
-4. **Export.** In **Export PDF**, choose **For sharing** for a smaller file or **Lossless**
-   to preserve every pixel of the processed pages. **Export images** writes the ordered pages
-   as PNGs. Resolve pending edits before exporting. Fixed A5, A4 or Letter layouts set the PDF DPI.
+4. **Export.** **Export PDF** defaults to **Lossless**. For larger PNGs UniScan tries a
+   second compression setting and keeps the smaller encoding for PNG and lossless PDF output.
+   The finished pixels and resolution stay identical. **For sharing** uses JPEG quality 85
+   and can change fine strokes. Resolve pending edits before exporting.
+
+### Mixed scan resolutions
+
+Choose **Correct page → Layout → Paper → Auto · enlarge small pages** or use
+`--page-layout auto`. At 300 DPI it enlarges a long edge below 1,984 px toward 2,480 px,
+up to 2×, with no crop or added margins. Larger pages keep their full resolution.
+Very small scans may still need a rescan. Enlargement cannot reconstruct missing ink.
+
+**Keep source** skips resizing. Choose **A5**, **A4** or **Letter** for uniform paper
+dimensions and margins. Those fixed layouts may reduce large images to fit the sheet.
 
 The editor keeps the current session between launches. If a saved result is damaged, the
 editor can replay simple edits and verify the pixels. When verification fails, inspect the

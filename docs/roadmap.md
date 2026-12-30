@@ -104,6 +104,14 @@ Goal: improve the document itself after geometry is correct.
 Implementation status: content boxes, A4/Letter layout, margins/alignment,
 Otsu/Sauvola/Wolf, conservative isolated-speck removal, and non-destructive
 shadow/glare/clipped-pixel diagnostics are implemented in core, batch report, CLI, and GUI.
+
+Resolution and file size are controlled separately. The optional [Auto layout](command_reference.md#the-two-pdf-dpi-roles)
+enlarges small full frames up to 2× and leaves larger images at their processed resolution.
+Fixed paper sizes still fit the content to the selected sheet. For larger PNGs, the exporter
+compares two lossless encodings and uses the smaller for finished pages and lossless PDFs.
+JPEG is opt-in. Regression checks cover edge marks, binary lines, large unchanged frames,
+the original session files and the decoded PDF pixels.
+
 4. Add picture/fill protection masks only if real examples show that automatic cleanup damages
    photographs, stamps, diagrams, or handwriting. Do not add OCR-driven zones.
 5. Extend preview comparison so each cleanup method can be evaluated at 100% scale.

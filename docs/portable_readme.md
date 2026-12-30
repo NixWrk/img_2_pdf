@@ -54,7 +54,15 @@ Use **Compare** to check the original alongside the result. Choose **Clean text*
 lighting settings of each page. The equivalent command-line option is `--mode clean-text`.
 When an automatic crop risks cutting off text, check the page edges or choose **Keep full
 source**. If the editor cannot verify a recovered result, review it and choose **Reprocess page**.
-For a small PDF select the sharing profile. Choose lossless for fine detail or future editing.
+PDF export defaults to **Lossless**. UniScan tries a second compression setting for
+larger PNGs and keeps the smaller encoding without changing the finished pixels.
+**For sharing** uses JPEG and can change fine strokes.
+
+Under **Correct page → Layout → Paper**, choose **Auto · enlarge small pages**
+or use `--page-layout auto` to enlarge small scans without cropping. At 300 DPI it
+enlarges long edges below 1,984 px toward 2,480 px, up to 2×. Larger pages keep
+their resolution. Choose a fixed paper size for uniform sheets with margins.
+
 The editor saves completed changes automatically and pauses export while a draft needs attention.
 A5, A4 and Letter pages use the DPI selected when rendering the layout.
 

@@ -34,7 +34,7 @@ from uniscan.application.stage_workflow import (
 )
 from uniscan.core.boundary_review import crop_excludes_content, unsafe_crop_axis
 from uniscan.core.book_layout import BookLayoutBatch, before_layout, place_leaf
-from uniscan.core.layout import PAGE_LAYOUT_A5, PAGE_LAYOUT_NONE
+from uniscan.core.layout import FIXED_LAYOUTS, PAGE_LAYOUT_A5, PAGE_LAYOUT_NONE
 from uniscan.core.pipeline import PipelineOptions, process_loaded_items
 from uniscan.core.processing import PageProcessingRequest, process_document_page
 from uniscan.core.scanner_adapter import DEFAULT_ACTIVE_DOCUMENT_BACKENDS
@@ -55,6 +55,7 @@ from uniscan.export.safety import (
     require_pdf_path,
 )
 from uniscan.io.loaders import (
+    compact_page_snapshot,
     imread_unicode,
     imwrite_unicode,
     iter_input_items,
@@ -1611,7 +1612,7 @@ class ApplicationController:
                 if (
                     len(job.snapshots) > 1
                     and request.postprocess_name == "Book"
-                    and request.page_layout != PAGE_LAYOUT_NONE
+                    and request.page_layout in FIXED_LAYOUTS
                 ):
                     result = process_document_page(_read(source), before_layout(request))
                     leaf = root / f"{number}-clean.png"
@@ -1847,6 +1848,8 @@ class ApplicationController:
                     raise RuntimeError("Export cancelled")
                 snapshot_path = Path(job.directory.name) / f"{number}.png"
                 store.snapshot_image(snapshot.current_path, snapshot_path)
+                if jpeg_quality is None:
+                    compact_page_snapshot(snapshot_path)
                 images.append(snapshot_path)
             progress("Building PDF from durable current images")
             export_image_paths_as_pdf(
@@ -1898,6 +1901,7 @@ class ApplicationController:
                     raise RuntimeError("Export cancelled")
                 snapshot_path = Path(job.directory.name) / f"{number}.png"
                 store.snapshot_image(snapshot.current_path, snapshot_path)
+                compact_page_snapshot(snapshot_path)
                 images.append(snapshot_path)
             progress("Exporting durable current images")
             export_image_paths_as_files(

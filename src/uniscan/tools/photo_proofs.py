@@ -55,7 +55,7 @@ def photo_proofs(
                 (folder / "drafts").mkdir(exist_ok=True)
                 for number, page in enumerate(pages, 1):
                     name = f"drafts/{index:03d}-{number}.png"
-                    if not imwrite_unicode(folder / name, page):
+                    if not imwrite_unicode(folder / name, page, compact_png=True):
                         raise OSError(f"Could not save {name}")
                     drafts.append(name)
                 pages = [_frame(strengthen(image, natural=True))]
@@ -63,7 +63,7 @@ def photo_proofs(
             for number, page in enumerate(pages, 1):
                 name = f"{index:03d}-{number}.png"
                 target = folder / name
-                if not imwrite_unicode(target, page):
+                if not imwrite_unicode(target, page, compact_png=True):
                     raise OSError(f"Could not save {name}")
                 paths.append(target)
                 names.append(name)

@@ -18,6 +18,7 @@ from uniscan.core.pipeline import PipelineOptions, process_loaded_items
 from uniscan.core.book_layout import BookLayoutBatch, before_layout, place_leaf
 from uniscan.core.orientation import ORIENTATION_METHOD_CHOICES, OrientationDiagnostics
 from uniscan.core.layout import (
+    FIXED_LAYOUTS,
     HORIZONTAL_ALIGNMENTS,
     PAGE_LAYOUT_A5,
     PAGE_LAYOUT_CHOICES,
@@ -1394,7 +1395,7 @@ def run_batch_pipeline(
     editor_geometry = (
         postprocess_name == "Book" and detector_policy == "auto" and not pre_split_rotation
     )
-    typeset = postprocess_name == "Book" and page_layout != PAGE_LAYOUT_NONE
+    typeset = postprocess_name == "Book" and page_layout in FIXED_LAYOUTS
     options = PipelineOptions(
         detect_document=bool(detect_document),
         two_page_mode=bool(two_page_mode),
@@ -1498,7 +1499,11 @@ def run_batch_pipeline(
                     raise RuntimeError("Cancelled by user.")
                 if typeset:
                     batch.stage(page_path, current, request)
-                elif not imwrite_unicode(page_path, current):
+                elif not imwrite_unicode(
+                    page_path,
+                    current,
+                    compact_png=pdf_jpeg_quality is None or images_dir is not None,
+                ):
                     raise RuntimeError(f"Failed to write processed page: {page_path}")
                 if cancel_cb is not None and cancel_cb():
                     raise RuntimeError("Cancelled by user.")
@@ -1620,7 +1625,11 @@ def run_batch_pipeline(
                     raise RuntimeError("Cancelled by user.")
                 placed, layout, elapsed = place_leaf(path, layout_request, profile)
                 final_path = staged_page_paths[index]
-                if not imwrite_unicode(final_path, placed):
+                if not imwrite_unicode(
+                    final_path,
+                    placed,
+                    compact_png=pdf_jpeg_quality is None or images_dir is not None,
+                ):
                     raise RuntimeError(f"Failed to write book layout: {final_path}")
                 del placed
                 box = layout.content_box

@@ -4,6 +4,9 @@ All notable changes to UniScan are documented here. The project follows Semantic
 
 ## [Unreleased]
 
+- Add an automatic full-frame layout that enlarges undersized scans up to 2×
+  and preserves larger pages at native resolution. Default the desktop PDF
+  dialog to lossless and optimize PNG compression for larger finished pages.
 - Prepare camera photographs as a proof PDF with separate tentative cuts.
   Keep an uncertain spread whole and allow editing from the original.
 - Follow curved dividers and justified text margins. Edit row and column
