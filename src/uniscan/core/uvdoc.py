@@ -29,6 +29,9 @@ MODEL_ENV_VAR = "UNISCAN_UVDOC_MODEL"
 UVDOC_INPUT_SIZE = (496, 720)
 # Output grid axes, verified against the exported model: (2, rows, columns).
 _GRID_CHANNELS = 2
+# Keep the two full-width interpolation temporaries small on large scans.
+_MAP_STRIP_ROWS = 64
+_MAX_INTRA_OP_THREADS = 6
 
 _session_lock = threading.Lock()
 _session_cache: dict[str, object] = {}
@@ -82,8 +85,15 @@ def _load_session():
             import onnxruntime
         except ImportError as exc:  # pragma: no cover - depends on optional install
             raise RuntimeError("UVDoc rectification requires onnxruntime.") from exc
-        # Sessions are expensive to build and safe to share across threads.
-        session = onnxruntime.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+        # UVDoc alternates short CPU kernels with OpenCV and NumPy work.
+        # Avoid busy-waiting between kernels. Leave small CPUs on ORT's default pool.
+        options = onnxruntime.SessionOptions()
+        if (os.cpu_count() or 1) > _MAX_INTRA_OP_THREADS:
+            options.intra_op_num_threads = _MAX_INTRA_OP_THREADS
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        session = onnxruntime.InferenceSession(
+            str(path), sess_options=options, providers=["CPUExecutionProvider"]
+        )
         _session_cache[key] = session
         return session
 
@@ -103,8 +113,8 @@ def _prepare_input(image: np.ndarray) -> np.ndarray:
         rgb = cv2.cvtColor(resized, cv2.COLOR_BGRA2RGB)
     else:
         rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
-    tensor = rgb.astype(np.float32) / 255.0
-    return np.transpose(tensor, (2, 0, 1))[None]
+    # Normalize directly into the contiguous channel planes consumed by ORT.
+    return np.divide(rgb.transpose(2, 0, 1), 255.0, dtype=np.float32, order="C")[None]
 
 
 def grid_to_backward_map(
@@ -127,25 +137,20 @@ def grid_to_backward_map(
     if width < 2 or height < 2:
         raise ValueError("Target size must be at least 2x2 pixels.")
 
-    rows, columns = array.shape[1], array.shape[2]
-    map_x = _upsample_channel(array[0], width=width, height=height, rows=rows, columns=columns)
-    map_y = _upsample_channel(array[1], width=width, height=height, rows=rows, columns=columns)
-    map_x = (map_x + 1.0) * 0.5 * float(width - 1)
-    map_y = (map_y + 1.0) * 0.5 * float(height - 1)
-    return np.ascontiguousarray(map_x, dtype=np.float32), np.ascontiguousarray(
-        map_y, dtype=np.float32
+    return (
+        _channel_to_map(array[0], width=width, height=height, extent=width),
+        _channel_to_map(array[1], width=width, height=height, extent=height),
     )
 
 
-def _upsample_channel(
+def _channel_to_map(
     channel: np.ndarray,
     *,
     width: int,
     height: int,
-    rows: int,
-    columns: int,
+    extent: int,
 ) -> np.ndarray:
-    """Bilinear upsample of one grid channel with the corners pinned.
+    """Interpolate one grid channel into pixel coordinates with the corners pinned.
 
     UVDoc is trained with corner-aligned sampling: the first and last grid
     values must land on the first and last output pixels. OpenCV's resize
@@ -154,18 +159,33 @@ def _upsample_channel(
     border. Interpolating here keeps the mapping exact, and doing it one
     channel and one axis at a time keeps the temporaries small.
     """
+    rows, columns = channel.shape
     grid_x = np.linspace(0.0, columns - 1, width, dtype=np.float32)
     left = np.floor(grid_x).astype(np.intp)
     right = np.minimum(left + 1, columns - 1)
     weight_x = (grid_x - left).astype(np.float32)
     # (rows, width): still tiny, one row per grid sample.
-    along_x = channel[:, left] * (1.0 - weight_x) + channel[:, right] * weight_x
+    along_x = np.ascontiguousarray(
+        channel[:, left] * (1.0 - weight_x) + channel[:, right] * weight_x
+    )
 
     grid_y = np.linspace(0.0, rows - 1, height, dtype=np.float32)
     top = np.floor(grid_y).astype(np.intp)
     bottom = np.minimum(top + 1, rows - 1)
     weight_y = (grid_y - top).astype(np.float32)[:, None]
-    return along_x[top] * (1.0 - weight_y) + along_x[bottom] * weight_y
+    # Keep global sample positions across strip boundaries. Only the destination
+    # is page-sized, and each strip is converted to pixels while still hot.
+    result = np.empty((height, width), dtype=np.float32)
+    scale = 0.5 * (extent - 1)
+    for start in range(0, height, _MAP_STRIP_ROWS):
+        rows_slice = slice(start, start + _MAP_STRIP_ROWS)
+        strip = result[rows_slice]
+        weight = weight_y[rows_slice]
+        np.multiply(along_x[top[rows_slice]], 1.0 - weight, out=strip)
+        strip += along_x[bottom[rows_slice]] * weight
+        strip += 1.0
+        strip *= scale
+    return result
 
 
 def predict_grid(image: np.ndarray) -> np.ndarray:

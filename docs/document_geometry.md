@@ -89,20 +89,35 @@ artifacts. Automatic page-model candidates must also retain enough text-line evi
 edge content; a perspective gain cannot excuse a meaningful curvature regression, and a curvature
 gain cannot excuse perspective worsening beyond `max(0.02, 15% of the source score)`.
 
-For a single leaf up to 24 megapixels, Automatic first looks for a repeated bend near
+For a single leaf up to 24 megapixels, Automatic first checks for curved printed
+rules along both axes or a shared bow in two justified text margins. It records
+an accepted fit as `page_axis_guides`. The two coordinate maps are composed
+before sampling. The frame stays fixed and crossing guides are rejected.
+
+Otherwise Automatic looks for a repeated bend near
 one edge. At least six long lines must span the page vertically. The estimator fits
 each line against the flatter side, checks its predictions on held-out rows and
 models the upper and lower parts separately. Displacement decays toward the centre
 and vanishes at the frame. The rendered candidate must retain at least 85% of
 measurable lines and reduce their median RMS error by at least 12%. The page report
 records the accepted side in `bindingSide`. This model only moves pixels vertically.
-Sparse text, ambiguous edges or a horizontal fold may need manual correction.
+When long baselines are unavailable or the bend changes direction, Automatic
+also checks local word groups. The estimator measures tilt over seven neighbouring
+strips, discards isolated directions and integrates the remaining measurements
+across the page. A separate, wider horizontal projection checks the rendered
+preview. The map keeps every column and both end rows. It cannot unfold hidden
+text, restore focus or undo horizontal compression. Sparse text may require
+manual correction. See [real spread checks](real_spreads.md).
 
-Drag the guides to adjust a page manually. Beyond the first and last control points,
+Choose **Detect editable guides** to fit the stage input again. **Rows** lets
+you drag points vertically and **Columns** lets you drag them horizontally.
+Alt-click adds a point. Right-click removes a point. **Reset this axis** keeps
+edits on the other axis. Both sets of guides are stored in the processing recipe.
+Beyond the first and last control points,
 the editor holds the endpoint values. The correction tapers to zero at the top and
 bottom edges. Selecting a different method in the editor clears the manual guides.
 
-If the binding correction is unavailable, Automatic compares two candidates and prefers the page model when it measures better on
+If neither correction passes, Automatic compares two candidates and prefers the page model when it measures better on
 projective convergence **or** on curvature; the text-line candidate keeps the page otherwise. The
 built-in text-line method models vertical displacement only, so it wins on pure page waves. The
 bundled UVDoc page model (`--dewarp uvdoc`) predicts a sampling grid for the whole page, which also

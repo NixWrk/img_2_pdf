@@ -23,9 +23,12 @@ If a shortcut opens an earlier interface, check which copy it targets.
 For a development checkout or another platform, see [running from source](#run-book-edition-from-source).
 
 **In development after 0.3.0.** The source build can detect a bend along either side
-of a book leaf. Open **Correct page → Page waves → Automatic** to try it. UniScan
-checks the top and bottom separately and compares the corrected lines with the input.
-When there are too few long lines, use the manual guides. Fixed-size Book layouts also
+of a book leaf. Open **Correct page → Page waves → Automatic** to try it. Use
+**Detect editable guides** to fit the stage input and adjust **Rows** and
+**Columns** separately. **Reset this axis** retains edits on the other axis. UniScan
+checks the top and bottom separately. For strong bends it follows short groups of
+words across the page, including both sides of an unsplit book. Check the result
+against the original. Sparse text may need manual guides. Fixed-size Book layouts also
 adapt sharpening to the print scale and flag low-resolution pages. Enlarging a scan
 cannot recover missing letters. These changes are outside the 0.3.0 download.
 
@@ -51,6 +54,22 @@ After a split, **Compare** shows each leaf. Select either half and choose **File
 original spread…** to bring back the full frame, even after restarting. Confirming replaces
 the listed pages and discards their edits. Older splits without a saved original require
 reimporting the source.
+
+### Photographs of open books
+
+In the source checkout, choose **File → Import book photographs…** or open the
+arrow beside **Add files**. Drag the images into reading order and choose **Prepare
+pages**. UniScan writes a new folder of PNGs and a proof PDF. It checks the tilt
+again after correcting the curve at the binding.
+
+Compare each suggested cut with the original. Uncertain cuts stay out of the proof PDF.
+To use one in your document, check both sides, enable **Use draft cuts instead of the
+full frame in the editor**, then choose **Add pages to editor**. Export from the editor
+to include your selections. The original photographs and the proof PDF stay unchanged.
+For a different outline or split, select **Edit this photograph from the original
+in the editor** during review. A prepared PNG already contains its crop and corrections.
+For finished scans, choose fixed geometry or the optional tilt check. See
+[camera proof checks](docs/real_spreads.md) for limitations and command-line examples.
 
 ## Check the book before export
 

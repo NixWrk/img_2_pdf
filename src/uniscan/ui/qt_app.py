@@ -70,6 +70,7 @@ from uniscan.ui.qt_capture import QtCaptureWidget
 from uniscan.ui.qt_theme import apply_theme
 from uniscan.ui.qt_icons import icon, scanner_mark
 from uniscan.ui.qt_page_delegate import PageDelegate, THUMBNAIL_ROLE, STATE_ROLE
+from uniscan.ui.qt_photo_book import PhotoBookDialog
 from uniscan.ui.qt_review import (
     BOOK_REASONS,
     LAYOUT_REASONS,
@@ -141,6 +142,9 @@ class UniScanWindow(QMainWindow):
         self._selected_ids = self.controller.selected_ids.copy()
         self._automatic_imports: set[str] = set()
         self._book_imports: set[str] = set()
+        self._photo_imports: set[str] = set()
+        self._photo_dialog = None
+        self._column_guides = False
         self._capture_automatic: bool | None = None
         self._row_signature = None
         self._preview_generation = 0
@@ -208,6 +212,11 @@ class UniScanWindow(QMainWindow):
             "It splits detected spreads, cleans the pages and sets the paper size to A5."
         )
         self.book_action.triggered.connect(lambda: self.add_files(book=True))
+        self.photo_book_action = file_menu.addAction("Import book photographs…")
+        self.photo_book_action.setToolTip(
+            "Prepare a PDF and editable pages from camera photos or already framed pages."
+        )
+        self.photo_book_action.triggered.connect(self.import_book_photographs)
         file_menu.addSeparator()
         self.next_problem_action = file_menu.addAction("Next problem")
         self.next_problem_action.setShortcut(QKeySequence("F8"))
@@ -253,6 +262,7 @@ class UniScanWindow(QMainWindow):
         add_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         sources = QMenu(add_button)
         sources.addAction(self.book_action)
+        sources.addAction(self.photo_book_action)
         for title, callback, shortcut in (
             ("Add folder", self.add_folder, "Ctrl+Shift+O"),
             ("Paste", self.paste, QKeySequence.StandardKey.Paste),
@@ -796,6 +806,33 @@ class UniScanWindow(QMainWindow):
         if folder:
             self._import_paths([Path(folder)])
 
+    def import_book_photographs(self):
+        patterns = " ".join(f"*{ext}" for ext in sorted(IMG_EXTS))
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "Import book photographs", "", f"Photographs ({patterns})"
+        )
+        if not paths:
+            return
+        dialog = PhotoBookDialog(self, [Path(path) for path in paths])
+        self._photo_dialog = dialog
+        self.photo_book_action.setEnabled(False)
+
+        def finish(result):
+            self._photo_dialog = None
+            self.photo_book_action.setEnabled(True)
+            dialog.deleteLater()
+            if result == QDialog.DialogCode.Accepted:
+                # Import selected proofs in source order. Even with automatic
+                # processing enabled, their geometry and tone are already final.
+                job = self._safe(
+                    lambda: self.controller.import_paths(dialog.pages, detect_document=False)
+                )
+                if job:
+                    self._photo_imports.add(job)
+
+        dialog.finished.connect(finish)
+        dialog.open()
+
     def _import_paths(self, paths, *, book=False):
         automatic = book or self.automatic_new.isChecked()
         job = self._safe(
@@ -1270,6 +1307,7 @@ class UniScanWindow(QMainWindow):
 
     def _poll(self):
         events = self.controller.poll()
+        first_proof = None
         for event in events:
             if event.kind == "completed" and isinstance(event.result, Path):
                 count = len(self.controller.session)
@@ -1282,6 +1320,10 @@ class UniScanWindow(QMainWindow):
                 error = None if event.kind == "completed" else event.message
                 automatic = event.job_id in self._automatic_imports
                 book = event.job_id in self._book_imports
+                if event.job_id in self._photo_imports:
+                    self._photo_imports.discard(event.job_id)
+                    if error is None and event.result:
+                        first_proof = event.result[0]
                 self._automatic_imports.discard(event.job_id)
                 self._book_imports.discard(event.job_id)
                 if self.capture.finish_delivery(event.job_id, error) and error is None:
@@ -1296,6 +1338,8 @@ class UniScanWindow(QMainWindow):
                         self._process_pages(event.result, automatic=True)
         if events:
             self._refresh_document()
+            if first_proof:
+                self._open_page_stage(first_proof, "result")
             self._update_stage_state()
         while not self._preview_results.empty():
             generation, before, after, suggestion, error = self._preview_results.get()
@@ -1511,9 +1555,12 @@ class UniScanWindow(QMainWindow):
         if corners is not None:
             width, height = self.before.image_size
             corners = tuple((x / max(1, width - 1), y / max(1, height - 1)) for x, y in corners)
+        model = request.dewarp_model
+        columns = stage == "dewarp" and self._column_guides
         self.before.set_geometry(
             corners=corners,
-            curves=request.dewarp_model.control_curves if request.dewarp_model else None,
+            curves=(model.column_curves if columns else model) if model else None,
+            columns=columns,
             outline=outline,
         )
         self.before.set_split_ratio(
@@ -1635,11 +1682,11 @@ class UniScanWindow(QMainWindow):
             action("Rotate right", lambda: self._rotate(True))
         elif stage == "dewarp":
             hint = QLabel(
-                "Automatic checks both edges for curl. Drag a guide to adjust the page by hand."
+                "Drag guides along printed lines. Alt+click adds a point. Right-click removes it."
             )
             hint.setWordWrap(True)
             self.stage_form.addRow(hint)
-            choice(
+            self.wave_method = choice(
                 "Method",
                 request.dewarp_method,
                 [
@@ -1650,6 +1697,14 @@ class UniScanWindow(QMainWindow):
                 ],
                 lambda value: self._change(dewarp_method=value, dewarp_model=None),
             )
+            self.wave_axis = choice(
+                "Guides",
+                self._column_guides,
+                [("Rows", False), ("Columns", True)],
+                self._switch_guides,
+            )
+            action("Detect editable guides", self._detect_guides)
+            action("Reset this axis", self._reset_guides)
         elif stage == "deskew":
             number(
                 "Angle (degrees)",
@@ -1886,6 +1941,7 @@ class UniScanWindow(QMainWindow):
             "angle_below_threshold": "The page is already straight.",
             "binding_curl_left": "Straightened text near the left binding.",
             "binding_curl_right": "Straightened text near the right binding.",
+            "local_text_flow": "Straightened the page using the direction of nearby words.",
         }.get(summary.detail, summary.detail.replace("_", " "))
         if (
             self.active_stage == "layout"
@@ -2246,6 +2302,50 @@ class UniScanWindow(QMainWindow):
                 full_source_confirmed=False,
             )
 
+    def _switch_guides(self, columns):
+        self._column_guides = columns
+        self._load_canvas_geometry()
+
+    def _save_guides(self, model):
+        method = "textline" if model else "none"
+        self._change(dewarp_method=method, dewarp_model=model)
+        with QSignalBlocker(self.wave_method):
+            self.wave_method.setCurrentIndex(self.wave_method.findData(method))
+        self._load_canvas_geometry()
+
+    def _detect_guides(self):
+        from uniscan.core.axis_guides import detect_guides
+        from uniscan.core.dewarp import estimate_textline_dewarp_model
+
+        gray = self.before.analysis_gray()
+        if gray is None:
+            self._set_status("Wait for the stage input to load.")
+            return
+        model = detect_guides(gray)
+        if model is None:
+            model, _ = estimate_textline_dewarp_model(gray)
+        if model is None:
+            self._set_status("No reliable curved guides found. Existing guides kept.")
+            return
+        self.wave_axis.setCurrentIndex(int(model.column_curves is not None))
+        self._save_guides(model)
+
+    def _reset_guides(self):
+        model = self._recipe(self._entry()).dewarp_model
+        if model is None:
+            return
+        if self._column_guides:
+            model = replace(model, column_curves=None)
+            if model.control_curves is None and not any(y for _, y in model.control_points):
+                model = None
+        elif model.column_curves:
+            model = replace(
+                model, control_curves=None, control_points=((0.0, 0.0), (0.5, 0.0), (1.0, 0.0))
+            )
+        else:
+            model = None
+        self._save_guides(model)
+
     def _curves_changed(self, curves):
         if self.active_stage != "dewarp":
             return
@@ -2259,7 +2359,15 @@ class UniScanWindow(QMainWindow):
                 control_curves=curves["control_curves"],
             )
         )
-        self._change(dewarp_method="textline", dewarp_model=model)
+        previous = self._recipe(self._entry()).dewarp_model
+        if self._column_guides:
+            base = previous or DewarpModel("textline", ((0.0, 0.0), (0.5, 0.0), (1.0, 0.0)))
+            model = replace(base, source="user", column_curves=model.control_curves)
+        elif previous is not None:
+            model = replace(
+                model, column_curves=previous.column_curves, pin_edges=previous.pin_edges
+            )
+        self._save_guides(model)
 
     def _region_changed(self, region):
         if self.active_stage == "lighting":
@@ -2701,7 +2809,18 @@ class UniScanWindow(QMainWindow):
             accepted = dialog.exec() == QDialog.DialogCode.Accepted
             if dialog.review_id is not None:
                 if self.workspace.index_for_id(dialog.review_id) is not None:
-                    self._open_page_stage(dialog.review_id, "result", compare=True)
+                    identity = dialog.review_id
+                    if dialog.keep_original:
+                        self._open_page_stage(identity, "result", compare=True)
+                        original = PageProcessingRequest(full_source_confirmed=True)
+                        saved = self._safe(
+                            lambda: self.controller.set_stage_recipe(identity, original)
+                        )
+                        if saved is not False:
+                            self._process_pages([identity])
+                            self._refresh_document()
+                    else:
+                        self._open_page_stage(identity, dialog.review_stage, compare=True)
                 return False
             return accepted and self.controller.can_export
         finally:
@@ -2738,8 +2857,6 @@ class UniScanWindow(QMainWindow):
         revision = self.controller.recovery_revision
         warnings = quality_warnings(self.controller.session)
         dialog = self._export_dialog("Export PDF", warnings)
-        if warnings:
-            dialog.resize(620, min(500, self.height() - 50))
         form = dialog.form
         profile = QComboBox()
         profile.setAccessibleName("PDF profile")
@@ -2818,6 +2935,11 @@ class UniScanWindow(QMainWindow):
             self._safe(lambda: self.controller.export_images(Path(path)))
 
     def closeEvent(self, event):
+        if self._photo_dialog is not None:
+            self._photo_dialog.reject()
+            if self._photo_dialog is not None:
+                event.ignore()
+                return
         if (
             self.capture.has_pending_delivery
             and QMessageBox.question(

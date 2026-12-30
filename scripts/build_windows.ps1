@@ -80,7 +80,7 @@ try {
     Copy-Item -LiteralPath "docs\portable_readme.md" -Destination (Join-Path $Bundle "README.md") -Force
     Copy-Item -LiteralPath "CHANGELOG.md" -Destination $Bundle -Force
     New-Item -ItemType Directory -Path $BundleDocs -Force | Out-Null
-    Copy-Item -LiteralPath "docs\windows_release.md", "docs\manual_smoke_checklist.md", "docs\document_geometry.md" -Destination $BundleDocs -Force
+    Copy-Item -LiteralPath "docs\windows_release.md", "docs\manual_smoke_checklist.md", "docs\document_geometry.md", "docs\real_spreads.md" -Destination $BundleDocs -Force
     & $Python scripts\collect_third_party_licenses.py `
         (Join-Path $Bundle "THIRD_PARTY_LICENSES") `
         --portable-root $Bundle `

@@ -44,6 +44,8 @@ _EPSILON = 1e-3
 # would flatten the map against the page border and weaken the correction
 # exactly where shadows are usually strongest.
 _GAIN_SMOOTH_RATIO = 0.02
+# Limit the scratch space for applying gain to one strip of one channel.
+_GAIN_STRIP_ROWS = 64
 
 _session_lock = threading.Lock()
 _session_cache: dict[str, object] = {}
@@ -91,7 +93,12 @@ def _load_session():
             import onnxruntime
         except ImportError as exc:  # pragma: no cover - depends on optional install
             raise RuntimeError("DocShadow shadow removal requires onnxruntime.") from exc
-        session = onnxruntime.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+        # Keep ORT's core selection, but let workers sleep between kernels.
+        options = onnxruntime.SessionOptions()
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        session = onnxruntime.InferenceSession(
+            str(path), sess_options=options, providers=["CPUExecutionProvider"]
+        )
         _session_cache[key] = session
         return session
 
@@ -124,8 +131,8 @@ def _to_bgr(image: np.ndarray) -> np.ndarray:
 def _prepare_input(image: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     """Resize to the network input and return a normalized RGB NCHW tensor."""
     resized = cv2.resize(_to_bgr(image), size, interpolation=cv2.INTER_AREA)
-    rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
-    return np.transpose(rgb, (2, 0, 1))[None]
+    rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
+    return np.divide(rgb.transpose(2, 0, 1), 255.0, dtype=np.float32, order="C")[None]
 
 
 def _output_to_rgb(output: np.ndarray) -> np.ndarray:
@@ -175,12 +182,12 @@ def _infer_gain(session, tensor: np.ndarray) -> np.ndarray:
             clean, (shadowed.shape[1], shadowed.shape[0]), interpolation=cv2.INTER_LINEAR
         )
     gain = (_luminance(clean) + _EPSILON) / (_luminance(shadowed) + _EPSILON)
-    gain = np.clip(gain, _MIN_GAIN, _MAX_GAIN)
+    np.clip(gain, _MIN_GAIN, _MAX_GAIN, out=gain)
     # Strip whatever page content survived the ratio: an illumination map must
     # carry no text structure at all.
     sigma = max(1.0, min(gain.shape[:2]) * _GAIN_SMOOTH_RATIO)
     smoothed = cv2.GaussianBlur(gain, (0, 0), sigmaX=sigma, sigmaY=sigma)
-    return smoothed.astype(np.float32)
+    return smoothed.astype(np.float32, copy=False)
 
 
 def _luminance(rgb: np.ndarray) -> np.ndarray:
@@ -190,19 +197,25 @@ def _luminance(rgb: np.ndarray) -> np.ndarray:
 
 def apply_gain_map(image: np.ndarray, gain: np.ndarray) -> np.ndarray:
     """Apply a model-resolution scalar gain map to a full-resolution page."""
-    source = _to_bgr(image)
+    source = image[:, :, None] if image.ndim == 2 else image[:, :, :3]
     height, width = source.shape[:2]
     dense = np.asarray(gain, dtype=np.float32)
     if dense.ndim == 3:  # tolerate a per-channel map by averaging it
         dense = dense.mean(axis=2)
     # The map is smooth, so a plain bilinear upsample carries no blockiness,
     # and the page keeps every pixel of its own detail.
-    dense = cv2.resize(dense, (width, height), interpolation=cv2.INTER_LINEAR)
-    corrected = source.astype(np.float32) * dense[:, :, None]
-    result = np.clip(corrected, 0.0, 255.0).astype(np.uint8)
-    if image.ndim == 2:
-        return cv2.cvtColor(result, cv2.COLOR_BGR2GRAY)
-    return result
+    if dense.shape != (height, width):
+        dense = cv2.resize(dense, (width, height), interpolation=cv2.INTER_LINEAR)
+    result = np.empty(source.shape, dtype=np.uint8)
+    scratch = np.empty((min(height, _GAIN_STRIP_ROWS), width), dtype=np.float32)
+    for start in range(0, height, _GAIN_STRIP_ROWS):
+        rows = slice(start, start + _GAIN_STRIP_ROWS)
+        corrected = scratch[: height - start]
+        for channel in range(source.shape[2]):
+            np.multiply(source[rows, :, channel], dense[rows], dtype=np.float32, out=corrected)
+            # Clip before casting to retain uint8 truncation, including near white.
+            np.clip(corrected, 0.0, 255.0, out=result[rows, :, channel], casting="unsafe")
+    return result[:, :, 0] if image.ndim == 2 else result
 
 
 def remove_shadows(image: np.ndarray) -> np.ndarray:

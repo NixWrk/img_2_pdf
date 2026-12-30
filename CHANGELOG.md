@@ -4,6 +4,30 @@ All notable changes to UniScan are documented here. The project follows Semantic
 
 ## [Unreleased]
 
+- Prepare camera photographs as a proof PDF with separate tentative cuts.
+  Keep an uncertain spread whole and allow editing from the original.
+- Follow curved dividers and justified text margins. Edit row and column
+  guides independently, including resetting one axis without losing the other.
+- Correct groups of sparse title lines separately from nearby engravings.
+  Check steep bends near the gutter and overlap draft cuts around lifted leaves.
+
+- Keep the frame for review when automatic perspective correction would
+  rotate it sideways. Check large deskew angles against interior text and
+  flag tables with uncertain reading direction.
+- Correct the two leaves independently when a stable gutter or sloping gap
+  separates the text. Keep the seam fixed and do not cut at a guessed gap.
+- Check pencil, highlight and text detail across automatic lighting and
+  cleanup. Review original and processed pages together before export with
+  shortcuts to edit the suspect stage, restore the page or export anyway.
+- Reduce temporary lighting buffers and avoid redundant PNG encoding in
+  the two-pass Book layout when the private staging area has space.
+- Follow short word groups on tightly curved pages and unsplit spreads. Keep the
+  full image for review when a vertical split crosses repeated letters.
+- Straighten the ends of curved table headers. When automatic Book cleanup
+  appears to remove strokes, retain more of the original and flag the page.
+- Share text-line measurements, reduce temporary memory for lighting and UVDoc
+  and avoid spinning model workers between pages.
+
 - Detect one-sided page curl from repeated printed lines in Automatic mode. Check
   the rendered result for straighter lines and expose the method in the page editor.
 - Keep manual adjustments bounded beyond the outer guides and at the page edges.

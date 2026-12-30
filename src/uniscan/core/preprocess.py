@@ -16,6 +16,7 @@ from .cleanup import (
     despeckle_document,
 )
 from .geometry import paper_color
+from .page_axes import supported_skew
 
 DESKEW_METHOD_NONE = "none"
 DESKEW_METHOD_MANUAL = "manual"
@@ -364,6 +365,19 @@ def estimate_document_skew(
 
     hough = _hough_skew(gray, max_angle=max_angle)
     if hough.confidence >= 0.12 and hough.line_count >= 3:
+        if (
+            abs(hough.angle_degrees) >= 2
+            and min(gray.shape) >= 300
+            and not supported_skew(gray, hough.angle_degrees)
+        ):
+            return SkewEstimate(
+                0.0,
+                normalized,
+                0.0,
+                hough.line_count,
+                selected_method=DESKEW_METHOD_HOUGH,
+                reason="background_edges",
+            )
         return SkewEstimate(
             hough.angle_degrees,
             DESKEW_METHOD_HYBRID,
@@ -373,6 +387,19 @@ def estimate_document_skew(
             reason="hough_selected",
         )
     min_area = _min_area_skew(gray, max_angle=max_angle)
+    if (
+        abs(min_area.angle_degrees) >= 2
+        and min(gray.shape) >= 300
+        and not supported_skew(gray, min_area.angle_degrees)
+    ):
+        return SkewEstimate(
+            0.0,
+            normalized,
+            0.0,
+            hough.line_count,
+            selected_method=DESKEW_METHOD_MIN_AREA,
+            reason="background_edges",
+        )
     return SkewEstimate(
         min_area.angle_degrees,
         DESKEW_METHOD_HYBRID,

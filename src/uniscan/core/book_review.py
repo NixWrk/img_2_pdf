@@ -8,6 +8,8 @@ import numpy as np
 
 RESIDUAL_BINDING_REASON = "residual_binding"
 POSSIBLE_CONTENT_LOSS_REASON = "possible_content_loss"
+LIMITED_CLEANUP_REASON = "cleanup_limited"
+PROTECTED_CONTENT_REASON = "protected_content"
 _MAX_DIMENSION = 1200
 
 
@@ -125,6 +127,38 @@ def _lost_strokes(before: np.ndarray, after: np.ndarray) -> bool:
     return bool(np.any(coherent & ~border))
 
 
+def _lost_colour(before: np.ndarray, after: np.ndarray, shape: tuple[int, int]) -> bool:
+    """Look for coherent highlights and coloured strokes even at equal luminance."""
+    if before.ndim != 3:
+        return False
+    h, w = shape
+
+    def saturation(image: np.ndarray) -> np.ndarray:
+        if image.ndim == 2:
+            return np.zeros(shape, np.uint8)
+        if image.shape[:2] != shape:
+            image = cv2.resize(image, (w, h), interpolation=cv2.INTER_AREA)
+        b, g, r = cv2.split(image)[:3]
+        return cv2.max(cv2.max(b, g), r) - cv2.min(cv2.min(b, g), r)
+
+    original = saturation(before)
+    if original.max() < 65:
+        return False
+    # Subtract the local paper tint. A uniformly yellowed sheet is not ink.
+    side = max(15, round(min(shape) * 0.055) | 1)
+    local = cv2.morphologyEx(original, cv2.MORPH_TOPHAT, np.ones((side, side), np.uint8))
+    marks = (original >= 65) & (local >= 45)
+    if not marks.any():
+        return False
+    lost = marks & (cv2.dilate(saturation(after), None) < original // 3)
+    minimum = max(10, round(min(shape) * 0.022))
+    if np.count_nonzero(lost) < minimum:
+        return False
+    _, _, stats, _ = cv2.connectedComponentsWithStats(lost.astype(np.uint8))
+    _, _, width, height, area = stats[1:].T
+    return bool(np.any((area >= minimum) & (np.maximum(width, height) >= max(6, minimum // 2))))
+
+
 def book_review_reasons(before: np.ndarray, after: np.ndarray) -> tuple[str, ...]:
     """Check aligned uint8 gray/BGR/BGRA images immediately around book cleanup.
 
@@ -144,6 +178,8 @@ def book_review_reasons(before: np.ndarray, after: np.ndarray) -> tuple[str, ...
     reasons = []
     if _residual_binding(cleaned):
         reasons.append(RESIDUAL_BINDING_REASON)
-    if before is not after and _lost_strokes(_preview(before), cleaned):
+    if before is not after and (
+        _lost_strokes(_preview(before), cleaned) or _lost_colour(before, after, cleaned.shape)
+    ):
         reasons.append(POSSIBLE_CONTENT_LOSS_REASON)
     return tuple(reasons)

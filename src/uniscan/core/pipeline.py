@@ -15,9 +15,11 @@ import numpy as np
 
 from uniscan.core.boundary_review import (
     AMBIGUOUS_SPREAD_REASON,
+    BOUNDARY_AXIS_REASON,
     CONTENT_OUTSIDE_BOUNDARY_REASON,
     assess_boundary_review,
     crop_excludes_content,
+    unsafe_crop_axis,
 )
 from uniscan.core.geometry import (
     BackwardMap,
@@ -229,6 +231,7 @@ def _is_trusted_page_rectification(source: np.ndarray, scan_output) -> bool:
         and top_position <= 0.12
         and bottom_position >= 0.95
         and 0.45 <= warped_aspect <= 1.25
+        and not unsafe_crop_axis(scan_output.contour)
         and not crop_excludes_content(source, scan_output.contour)
     )
 
@@ -325,7 +328,9 @@ def process_loaded_items(
                 and scan_output.contour is not None
                 and backend not in {DETECTOR_BACKEND_UVDOC, DETECTOR_BACKEND_PADDLEOCR_UVDOC}
             ):
-                if options.two_page_mode and not pre_split_rotation:
+                if unsafe_crop_axis(scan_output.contour):
+                    rejection = fallback_reason = BOUNDARY_AXIS_REASON
+                elif options.two_page_mode and not pre_split_rotation:
                     source_spread = _spread_behind_partial_crop(image, scan_output.contour)
                 if source_spread is not None:
                     fallback_reason = (
@@ -333,7 +338,7 @@ def process_loaded_items(
                         if source_spread.reason == AMBIGUOUS_SPREAD_REASON
                         else "detected boundary covers only one side of the spread"
                     )
-                elif crop_excludes_content(image, scan_output.contour):
+                elif not rejection and crop_excludes_content(image, scan_output.contour):
                     rejection = fallback_reason = CONTENT_OUTSIDE_BOUNDARY_REASON
                 if source_spread is not None or rejection:
                     if options.strict_detect:
@@ -382,7 +387,10 @@ def process_loaded_items(
                     and retry_area_ratio >= 0.30
                     and (
                         retry_output.contour is None
-                        or not crop_excludes_content(oriented_raw, retry_output.contour)
+                        or (
+                            not unsafe_crop_axis(retry_output.contour)
+                            and not crop_excludes_content(oriented_raw, retry_output.contour)
+                        )
                     )
                 ):
                     oriented_warped = retry_warped

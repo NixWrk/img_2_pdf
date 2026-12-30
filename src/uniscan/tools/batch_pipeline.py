@@ -139,6 +139,8 @@ class PageRunReport:
     dewarp_max_displacement_px: float = 0.0
     dewarp_curvature_before_px: float = 0.0
     dewarp_curvature_after_px: float = 0.0
+    alignment_before: float = 0.0
+    alignment_after: float = 0.0
     dewarp_perspective_before: float = 0.0
     dewarp_perspective_after: float = 0.0
     dewarp_blank_border_before: float = 0.0
@@ -1034,6 +1036,8 @@ def _report_payload(
                 "dewarpMaxDisplacementPx": page.dewarp_max_displacement_px,
                 "dewarpCurvatureBeforePx": page.dewarp_curvature_before_px,
                 "dewarpCurvatureAfterPx": page.dewarp_curvature_after_px,
+                "lineAlignmentBefore": page.alignment_before,
+                "lineAlignmentAfter": page.alignment_after,
                 "dewarpPerspectiveBefore": page.dewarp_perspective_before,
                 "dewarpPerspectiveAfter": page.dewarp_perspective_after,
                 "dewarpBlankBorderBefore": page.dewarp_blank_border_before,
@@ -1490,13 +1494,15 @@ def run_batch_pipeline(
                 layout_diagnostics = processing_diagnostics.layout
                 lighting = processing_diagnostics.lighting
                 page_path = page_stage_dir / f"{len(staged_page_paths) + 1:05d}.png"
-                if not imwrite_unicode(page_path, current):
+                if cancel_cb is not None and cancel_cb():
+                    raise RuntimeError("Cancelled by user.")
+                if typeset:
+                    batch.stage(page_path, current, request)
+                elif not imwrite_unicode(page_path, current):
                     raise RuntimeError(f"Failed to write processed page: {page_path}")
                 if cancel_cb is not None and cancel_cb():
                     raise RuntimeError("Cancelled by user.")
                 staged_page_paths.append(page_path)
-                if typeset:
-                    batch.measure(page_path, current, request)
                 warnings = tuple(
                     dict.fromkeys((*page.review_reasons, *processing_diagnostics.book_warnings))
                 )
@@ -1530,6 +1536,8 @@ def run_batch_pipeline(
                         dewarp_max_displacement_px=dewarp_diagnostics.max_displacement_px,
                         dewarp_curvature_before_px=dewarp_diagnostics.curvature_before_px,
                         dewarp_curvature_after_px=dewarp_diagnostics.curvature_after_px,
+                        alignment_before=dewarp_diagnostics.alignment_before,
+                        alignment_after=dewarp_diagnostics.alignment_after,
                         dewarp_perspective_before=dewarp_diagnostics.perspective_before,
                         dewarp_perspective_after=dewarp_diagnostics.perspective_after,
                         dewarp_blank_border_before=dewarp_diagnostics.blank_border_before,
@@ -1592,6 +1600,9 @@ def run_batch_pipeline(
                         boundary_dark_border_fraction=page.boundary_dark_border_fraction,
                     )
                 )
+                # Release full-size output and geometry before processing the next leaf.
+                del current, processed, source, request, page
+            del page_results, loaded_item
 
         if not staged_page_paths:
             raise ValueError("The input did not produce any pages.")
@@ -1608,8 +1619,9 @@ def run_batch_pipeline(
                 if cancel_cb and cancel_cb():
                     raise RuntimeError("Cancelled by user.")
                 placed, layout, elapsed = place_leaf(path, layout_request, profile)
-                if not imwrite_unicode(path, placed):
-                    raise RuntimeError(f"Failed to write book layout: {path}")
+                final_path = staged_page_paths[index]
+                if not imwrite_unicode(final_path, placed):
+                    raise RuntimeError(f"Failed to write book layout: {final_path}")
                 del placed
                 box = layout.content_box
                 original_report = page_reports[index]

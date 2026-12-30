@@ -201,6 +201,36 @@ def detect_spread_gutter(
     )
 
 
+def _cuts_through_print(gray: np.ndarray, x: int, width: int) -> bool:
+    """A diagonal fold can score highly at a column that runs through words."""
+    h = gray.shape[0]
+    radius = max(2, width // 28)
+    if h < 280 or radius < 10:
+        return False
+    strip = gray[:, x - radius : x + radius]
+    mask = cv2.adaptiveThreshold(
+        cv2.GaussianBlur(strip, (3, 3), 0),
+        255,
+        cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+        cv2.THRESH_BINARY_INV,
+        max(21, min(61, (strip.shape[1] // 20) | 1)),
+        15,
+    )
+    _, _, stats, _ = cv2.connectedComponentsWithStats(mask)
+    left, _, w, height, area = stats[1:].T
+    # A continuous dark spine or a tall printed rule is not a glyph.
+    letters = (
+        (w >= 2)
+        & (w < radius)
+        & (height >= 4)
+        & (height < 0.06 * h)
+        & (area > 6)
+        & (area < 0.96 * w * height)
+    )
+    crossing = letters & (left < radius) & (left + w > radius + 1)
+    return bool(crossing.sum() >= 11 and height[crossing].sum() > 0.10 * h)
+
+
 def _ambiguous_gutter(image: np.ndarray, candidate: GutterCandidate) -> bool:
     """Veto an unsafe cut without moving the seam or discarding its score."""
     height, width = image.shape[:2]
@@ -218,6 +248,8 @@ def _ambiguous_gutter(image: np.ndarray, candidate: GutterCandidate) -> bool:
     # On a crop tightly fitted to a table, the first and last rules may
     # coincide with the image boundaries.
     gray = _to_gray(image[:, left : width - left])
+    if _cuts_through_print(gray, x - left, width):
+        return True
     step = max(1, max(gray.shape) // 300)
     paper = float(np.percentile(gray[::step, ::step], 75))
     dark = (gray < paper - 45).astype(np.uint8)
@@ -307,3 +339,92 @@ def split_spread_analyzed(
         return SpreadSplitResult((image,), candidate, "empty_half")
     reason = "gutter_detected" if candidate is not None else "midpoint_fallback"
     return SpreadSplitResult((left, right), candidate, reason)
+
+
+def _print_gap(gray: np.ndarray, mask: np.ndarray) -> tuple[int, int]:
+    """Locate a corridor for independent warping. Never use it to crop or split."""
+    h, w = gray.shape
+    body = gray[h // 5 : -h // 5]
+    dark = (body < np.percentile(body[::8, ::8], 75) - 50).mean(axis=0) > 0.74
+    bands = np.flatnonzero(np.diff(np.r_[False, dark, False])).reshape(-1, 2)
+    if sum(0.33 * w < np.mean(b) < 0.67 * w and np.ptp(b) > 0.003 * w for b in bands) > 1:
+        return 0, 0
+
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    _, _, bw, bh, area = stats.T
+    keep = (bw < 0.11 * w) & (bh < 0.1 * h) & (area >= 3)
+    glyphs = keep[labels[h // 5 : -h // 5]].astype(np.float32)
+    # Evaluate a small family of tilted corridors. Both sides must carry
+    # repeated print, including in bands withheld from the curvature fit.
+    vals = np.stack([band.mean(axis=0) for band in np.array_split(glyphs, 16)])
+    xs = np.arange(round(0.34 * w), round(0.66 * w), 3)
+    slopes = np.linspace(-0.16, 0.16, 41)
+    coords = np.rint(
+        xs[None, None, :] + slopes[:, None, None] * np.linspace(-0.28, 0.28, 16)[None, :, None] * w
+    ).astype(np.int32)
+    row = np.arange(16)[None, :, None]
+
+    def density(width: float, offset: float = 0) -> np.ndarray:
+        return cv2.blur(vals, (round(width * w) | 1, 1))[row, coords + round(offset * w)]
+
+    mid = density(0.012)
+    sides = np.minimum(density(0.075, -0.065), density(0.075, 0.065))
+    clear = ((mid < 0.015) & (sides > 0.032)).sum(axis=1)
+    score = (
+        clear
+        + np.minimum(sides, 0.15).sum(axis=1) * 1.5
+        - 2 * mid.sum(axis=1)
+        - np.abs(xs / w - 0.5) * 8
+    )
+    best = np.unravel_index(score.argmax(), score.shape)
+    centre = int(xs[best[1]])
+    competitor = score[:, np.abs(xs - centre) > 0.065 * w].max()
+    if clear[best] < 11 or score[best] - competitor < 1.8:
+        return 0, 0
+    # Freeze the entire excursion of the line, including extrapolated ends.
+    return centre, round((abs(slopes[best[0]]) * 0.5 + 0.008) * w)
+
+
+def flow_seam(gray: np.ndarray, mask: np.ndarray) -> tuple[int, int] | None:
+    """Return centre and protected radius for in-place correction only.
+
+    A zero centre vetoes correction. None leaves single-sheet handling active.
+    A wide blank corridor can isolate two text fields without being evidence
+    for physically splitting a photograph.
+    """
+    h, w = gray.shape
+    if w < 1.1 * h or min(h, w) < 64:
+        return None
+    decision = split_spread_analyzed(gray, min_aspect=1.1)
+    if decision.candidate is None:
+        gaps = np.flatnonzero(np.diff(np.r_[False, ~mask.any(axis=0), False])).reshape(-1, 2)
+        centres = [
+            (a + b) // 2 for a, b in gaps if b - a >= 0.045 * w and a >= 0.28 * w and b <= 0.72 * w
+        ]
+        if len(centres) == 1:
+            return int(centres[0]), 4
+        if centres:
+            return 0, 0
+        # With no usable seam, only treat a wide photograph as one sheet
+        # when repeated print lines actually span the central region.
+        if w >= 1.3 * h:
+            joined = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, w // 35), np.uint8))
+            boxes = cv2.connectedComponentsWithStats(joined)[2][1:]
+            x, _, width, height, _ = boxes.T
+            across = (x < 0.35 * w) & (x + width > 0.65 * w) & (height < 0.09 * h)
+            if np.count_nonzero(across) < 5:
+                return _print_gap(gray, mask)
+        return None
+    if len(decision.pages) != 2:
+        return _print_gap(gray, mask)
+    # Bound the spine excursion over the body of the book. Reject a
+    # diagonal or intermittent trough instead of joining fields across it.
+    x = decision.candidate.x
+    r = round(w * 0.025)
+    bands = np.array_split(gray[h // 5 : -h // 5, x - r : x + r + 1], 10)
+    profiles = np.stack([band.mean(axis=0) for band in bands])
+    trace = profiles.argmin(axis=1) - r
+    radius = int(np.max(abs(trace))) + 4
+    if radius > 0.014 * w or np.count_nonzero(np.ptp(profiles, axis=1) > 20) < 8:
+        return _print_gap(gray, mask)
+    return x, radius

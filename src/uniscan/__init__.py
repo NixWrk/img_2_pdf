@@ -12,4 +12,4 @@ if _sys.platform == "win32":
     _os.environ.setdefault("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0")
 
 __all__ = ["__version__"]
-__version__ = "0.3.1"
+__version__ = "0.3.3"

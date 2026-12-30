@@ -32,7 +32,7 @@ from uniscan.application.stage_workflow import (
     stage_definition,
     stage_preview_requests,
 )
-from uniscan.core.boundary_review import crop_excludes_content
+from uniscan.core.boundary_review import crop_excludes_content, unsafe_crop_axis
 from uniscan.core.book_layout import BookLayoutBatch, before_layout, place_leaf
 from uniscan.core.layout import PAGE_LAYOUT_A5, PAGE_LAYOUT_NONE
 from uniscan.core.pipeline import PipelineOptions, process_loaded_items
@@ -978,6 +978,10 @@ class ApplicationController:
                     raise ValueError("No trusted boundary proposal; detect or edit corners first")
                 proposal = detection.contour
                 backend = detection.backend
+            if unsafe_crop_axis(proposal):
+                raise ValueError(
+                    "The suggested boundary may turn the page sideways. Check the corners."
+                )
             if crop_excludes_content(source, proposal):
                 raise ValueError(
                     "Content outside the suggested boundary. Keep the full source or adjust the corners."
@@ -1611,8 +1615,7 @@ class ApplicationController:
                 ):
                     result = process_document_page(_read(source), before_layout(request))
                     leaf = root / f"{number}-clean.png"
-                    _write(leaf, result.image)
-                    batch.measure(leaf, result.image, request)
+                    leaf = batch.stage(leaf, result.image, request)
                     deferred[leaf] = (snapshot, request, result.diagnostics)
                 else:
                     result = process_document_page(_read(source), request)

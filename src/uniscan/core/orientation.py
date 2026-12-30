@@ -7,6 +7,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from .page_axes import vertical_text
+
 ORIENTATION_METHOD_NONE = "none"
 ORIENTATION_METHOD_AUTO = "auto"
 ORIENTATION_METHOD_CHOICES = (
@@ -57,14 +59,15 @@ def rotate_right_angle(image: np.ndarray, angle_degrees: int) -> np.ndarray:
     raise ValueError("Page orientation angle must be a multiple of 90 degrees.")
 
 
-def _analysis_gray(image: np.ndarray) -> np.ndarray:
+def _to_gray(image: np.ndarray) -> np.ndarray:
     if image.ndim == 2:
-        gray = image
-    elif image.ndim == 3 and image.shape[2] == 4:
-        gray = cv2.cvtColor(image, cv2.COLOR_BGRA2GRAY)
-    else:
-        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        return image
+    if image.ndim == 3 and image.shape[2] == 4:
+        return cv2.cvtColor(image, cv2.COLOR_BGRA2GRAY)
+    return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
+
+def _resize_for_analysis(gray: np.ndarray) -> np.ndarray:
     height, width = gray.shape[:2]
     scale = min(1.0, 1200.0 / max(1, height, width))
     if scale < 1.0:
@@ -84,10 +87,9 @@ def _foreground_mask(gray: np.ndarray) -> np.ndarray:
         255,
         cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU,
     )
-    light = cv2.bitwise_not(dark)
-    dark_ratio = float(np.count_nonzero(dark)) / max(1, dark.size)
-    light_ratio = 1.0 - dark_ratio
-    mask = dark if dark_ratio <= light_ratio else light
+    mask = dark
+    if cv2.countNonZero(dark) * 2 > dark.size:
+        cv2.bitwise_not(dark, dst=mask)
 
     # Page borders and camera shadows are layout noise, not text direction evidence.
     margin = max(1, min(mask.shape[:2]) // 100)
@@ -100,20 +102,22 @@ def _foreground_mask(gray: np.ndarray) -> np.ndarray:
 
 def _character_boxes(mask: np.ndarray) -> np.ndarray:
     height, width = mask.shape[:2]
-    count, _labels, stats, _centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
-    boxes: list[tuple[int, int, int, int]] = []
+    _, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    stats = stats[1:]  # Exclude the background label.
     min_area = max(3, int(mask.size * 0.000002))
     max_area = max(min_area + 1, int(mask.size * 0.004))
-    for index in range(1, count):
-        x, y, box_width, box_height, area = (int(value) for value in stats[index])
-        if not min_area <= area <= max_area:
-            continue
-        if box_width < 2 or box_height < 3:
-            continue
-        if box_width > width * 0.08 or box_height > height * 0.08:
-            continue
-        boxes.append((x, y, box_width, box_height))
-    return np.asarray(boxes, dtype=np.int32).reshape(-1, 4)
+    area = stats[:, cv2.CC_STAT_AREA]
+    widths = stats[:, cv2.CC_STAT_WIDTH]
+    heights = stats[:, cv2.CC_STAT_HEIGHT]
+    keep = (
+        (area >= min_area)
+        & (area <= max_area)
+        & (widths >= 2)
+        & (heights >= 3)
+        & (widths <= width * 0.08)
+        & (heights <= height * 0.08)
+    )
+    return stats[keep, :4]
 
 
 def _line_boxes(mask: np.ndarray) -> list[tuple[int, int, int, int]]:
@@ -171,10 +175,9 @@ def _line_upright_score(
     return float(np.clip(upright, -1.0, 1.0)), len(members)
 
 
-def _layout_evidence(image: np.ndarray, angle_degrees: int) -> _LayoutEvidence:
-    rotated = rotate_right_angle(image, angle_degrees)
-    gray = _analysis_gray(rotated)
-    mask = _foreground_mask(gray)
+def _layout_evidence(gray: np.ndarray, angle_degrees: int) -> _LayoutEvidence:
+    rotated = rotate_right_angle(gray, angle_degrees)
+    mask = _foreground_mask(_resize_for_analysis(rotated))
     foreground_ratio = float(np.count_nonzero(mask)) / max(1, mask.size)
     if not 0.002 <= foreground_ratio <= 0.45:
         return _LayoutEvidence(angle_degrees, 0.0, 0.0, 0)
@@ -220,16 +223,22 @@ def estimate_page_orientation(
             reason="image_too_small",
         )
 
-    evidence = [_layout_evidence(image, angle) for angle in (0, 90, 180, 270)]
+    # Grayscale conversion is pixel-local. Keep area resampling after each
+    # rotation so rounding and the resulting Otsu masks stay unchanged.
+    gray = _to_gray(image)
+    evidence = [_layout_evidence(gray, angle) for angle in (0, 90, 180, 270)]
     original_axis = max(evidence[0].axis_score, evidence[2].axis_score)
     sideways_axis = max(evidence[1].axis_score, evidence[3].axis_score)
     best_axis = max(original_axis, sideways_axis)
     if best_axis < 0.18:
+        # A ruled table can defeat the line detector. Projection alone cannot
+        # distinguish clockwise from counter-clockwise, so ask for review.
+        sideways = vertical_text(gray, strong=True)
         return OrientationDiagnostics(
             method=ORIENTATION_METHOD_AUTO,
             applied=False,
             line_count=max(item.line_count for item in evidence),
-            reason="insufficient_layout",
+            reason="orientation_uncertain" if sideways else "insufficient_layout",
         )
 
     axis_confidence = abs(original_axis - sideways_axis) / max(0.05, original_axis + sideways_axis)
@@ -266,6 +275,14 @@ def estimate_page_orientation(
             confidence=round(confidence, 3),
             line_count=best.line_count,
             reason="ambiguous_half_turn",
+        )
+    if angle and not vertical_text(gray, strong=False):
+        return OrientationDiagnostics(
+            method=ORIENTATION_METHOD_AUTO,
+            applied=False,
+            confidence=round(confidence, 3),
+            line_count=best.line_count,
+            reason="orientation_uncertain",
         )
     return OrientationDiagnostics(
         method=ORIENTATION_METHOD_AUTO,

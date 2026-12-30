@@ -91,6 +91,7 @@ class ImageCanvas(QWidget):
         self._corners = _FULL_CORNERS
         self._outline = False
         self._curves = _DEFAULT_CURVES
+        self._columns = False
         self._region = None
         self._split_ratio = None
         self._scale = 1.0
@@ -280,7 +281,15 @@ class ImageCanvas(QWidget):
         self.unsetCursor()
         self.update()
 
-    def set_geometry(self, corners=None, curves=None, *, outline=False):
+    def analysis_gray(self):
+        """Provide the current stage input without giving callers writable image storage."""
+        if self._source is None:
+            return None
+        import cv2
+
+        return cv2.cvtColor(self._source, cv2.COLOR_BGR2GRAY)
+
+    def set_geometry(self, corners=None, curves=None, *, outline=False, columns=False):
         """Validate the whole snapshot before replacing any displayed geometry."""
         new_corners = _FULL_CORNERS if corners is None else self._validated_corners(corners)
         if isinstance(curves, DewarpModel):
@@ -292,6 +301,7 @@ class ImageCanvas(QWidget):
         new_curves = _DEFAULT_CURVES if curves is None else normalize_control_curves(curves)
         self._cancel_gesture()
         self._corners, self._curves = new_corners, new_curves
+        self._columns = columns
         self._outline = outline and corners is not None
         self._message = ""
         self.update()
@@ -409,6 +419,15 @@ class ImageCanvas(QWidget):
 
     def _wave_position(self, anchor, point):
         width, height = self.image_size
+        if self._columns:
+            return (
+                self._origin
+                + QPointF(
+                    anchor * max(0, width - 1) + point[1] * width + 0.5,
+                    point[0] * max(0, height - 1) + 0.5,
+                )
+                * self._scale
+            )
         # Core displacements are fractions of HEIGHT, not height-1.
         return (
             self._origin
@@ -420,6 +439,8 @@ class ImageCanvas(QWidget):
         )
 
     def _anchor_position(self, anchor):
+        if self._columns:
+            return self.normalized_to_widget((anchor, 0)) - QPointF(0, 20)
         return self.normalized_to_widget((0, anchor)) - QPointF(20, 0)
 
     def _handles(self):
@@ -458,14 +479,17 @@ class ImageCanvas(QWidget):
 
     def _near_curve(self, position):
         x, y = self.widget_to_normalized(position, clamp=False)
+        if self._columns:
+            x, y = y, x
         if not 0 <= x <= 1:
             return None
-        height = self.image_size[1]
+        height = self.image_size[0 if self._columns else 1]
         candidates = []
         for index, (anchor, points) in enumerate(self._curves):
             displacement = float(interpolate_control_curve(points, np.array([x]), extend=False)[0])
             location = self._wave_position(anchor, (x, displacement))
-            distance = abs(position.y() - location.y())
+            delta = position - location
+            distance = abs(delta.x() if self._columns else delta.y())
             if distance <= _HIT_RADIUS:
                 candidates.append((distance, index, x, (y - anchor) * (height - 1) / height))
         return min(candidates) if candidates else None
@@ -536,6 +560,8 @@ class ImageCanvas(QWidget):
             points[self._drag[1]] = x, y
             self._corners = self._validated_corners(points, preserve_order=True)
         elif kind in {"wave", "new-wave", "anchor"}:
+            if self._columns:
+                x, y = y, x
             curve_index = self._drag[1]
             anchor, points = self._curves[curve_index]
             curves = list(self._curves)
@@ -555,7 +581,7 @@ class ImageCanvas(QWidget):
                 upper = points[point_index + 1][0] - 0.005 if point_index + 1 < len(points) else 1.0
                 if lower > upper:
                     raise ValueError("Curve points are too close; separate adjacent points.")
-                height = self.image_size[1]
+                height = self.image_size[0 if self._columns else 1]
                 displacement = (y - anchor) * max(0, height - 1) / height
                 points[point_index] = min(upper, max(lower, x)), max(-0.25, min(0.25, displacement))
             curves[curve_index] = anchor, points
@@ -761,7 +787,9 @@ class ImageCanvas(QWidget):
                 draw_geometry(path)
                 baseline = QPainterPath()
                 baseline.moveTo(self._anchor_position(anchor))
-                baseline.lineTo(self.normalized_to_widget((1, anchor)))
+                baseline.lineTo(
+                    self.normalized_to_widget((anchor, 1) if self._columns else (1, anchor))
+                )
                 draw_geometry(baseline, width=1, style=Qt.PenStyle.DashLine)
         elif self._mode == "region" and self._region is not None:
             x0, y0, x1, y1 = self._region

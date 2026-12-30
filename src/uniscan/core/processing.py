@@ -11,8 +11,14 @@ import time
 import cv2
 import numpy as np
 
-from .book_review import book_review_reasons
+from .book_review import (
+    LIMITED_CLEANUP_REASON,
+    POSSIBLE_CONTENT_LOSS_REASON,
+    PROTECTED_CONTENT_REASON,
+    book_review_reasons,
+)
 from .book_rules import table_grid
+from .clean_text import clean_text
 from .cleanup import (
     DESPECKLE_CHOICES,
     BINARIZATION_NONE,
@@ -76,7 +82,7 @@ from .preprocess import (
 from uniscan.storage.stage_cache import ProcessingStageCache
 
 CancelCb = Callable[[], bool]
-PROCESSING_ALGORITHM_VERSION = 7
+PROCESSING_ALGORITHM_VERSION = 9
 _BASE_DEWARP_DOCUMENT = dewarp_document
 
 
@@ -365,6 +371,8 @@ def _dewarp_from_dict(payload: dict[str, object]) -> DewarpDiagnostics:
         "curvature_rms_px",
         "curvature_before_px",
         "curvature_after_px",
+        "alignment_before",
+        "alignment_after",
         "perspective_before",
         "perspective_after",
         "blank_border_before",
@@ -535,7 +543,13 @@ def process_document_page(
             docscanner_identity = docscanner_model_identity()
         captured_dewarp_map: dict[str, BackwardMap | None] = {}
 
+        hold_geometry = orientation.reason == "orientation_uncertain" and not turn
+
         def dewarp_stage():
+            if hold_geometry and request.dewarp_method == "auto" and request.dewarp_model is None:
+                return geometry_preview, DewarpDiagnostics(
+                    method="auto", applied=False, reason="orientation_uncertain"
+                )
             options = {
                 "method": request.dewarp_method,
                 "uvdoc_cache_home": request.uvdoc_cache_home,
@@ -560,8 +574,10 @@ def process_document_page(
             options={
                 "method": request.dewarp_method,
                 "model": asdict(request.dewarp_model) if request.dewarp_model is not None else None,
+                "axis_guides": 1,
                 "auto_uvdoc": request.auto_dewarp_uvdoc,
                 "auto_uvdoc_grid": request.auto_dewarp_uvdoc_grid,
+                "hold_geometry": hold_geometry,
                 "uvdoc_model_identity": uvdoc_identity,
                 "docscanner_model_identity": docscanner_identity,
                 "uvdoc_cache": (
@@ -610,6 +626,14 @@ def process_document_page(
     _cancelled(request)
 
     def deskew_stage():
+        if (
+            orientation.reason == "orientation_uncertain"
+            and request.deskew_method == "hybrid"
+            and not turn
+        ):
+            return dewarped, asdict(
+                SkewEstimate(0.0, "hybrid", 0.0, reason="orientation_uncertain")
+            )
         output, estimate = deskew_document_with_diagnostics(
             dewarped,
             method=request.deskew_method,
@@ -641,6 +665,7 @@ def process_document_page(
         and request.dewarp_method == "auto"
         and request.dewarp_model is None
         and request.deskew_method != "manual"
+        and orientation.reason != "orientation_uncertain"
         and (not dewarp.applied or dewarp_map is not None)
     ):
         ruled = table_grid(deskewed)
@@ -739,6 +764,12 @@ def process_document_page(
     if request.postprocess_name not in POSTPROCESSING_OPTIONS:
         raise ValueError(f"Unsupported postprocess mode: {request.postprocess_name}")
     postprocess = POSTPROCESSING_OPTIONS[request.postprocess_name]
+    # A border strong enough to mislead rotation may run through a sideways
+    # table. Keep the entire edge until the user resolves the geometry.
+    preserve_edges = request.postprocess_name == "Book" and (
+        (orientation.reason == "orientation_uncertain" and not turn)
+        or deskew_payload.get("reason") == "background_edges"
+    )
 
     def cleanup_stage():
         settings = request.preprocess_settings
@@ -748,11 +779,12 @@ def process_document_page(
         # Black-and-white postprocess already applies an adaptive threshold.
         # If the cleanup settings request a binarizer, start from grayscale so
         # fixed/Otsu/Sauvola/Wolf is applied exactly once.
-        postprocessed = (
-            grayscale(dewarped)
-            if request.postprocess_name == "Black and White" and will_binarize
-            else postprocess(dewarped)
-        )
+        if preserve_edges:
+            postprocessed = clean_text(dewarped, book=True)
+        elif request.postprocess_name == "Black and White" and will_binarize:
+            postprocessed = grayscale(dewarped)
+        else:
+            postprocessed = postprocess(dewarped)
         if request.preprocess_settings is None:
             return postprocessed, DespeckleDiagnostics(
                 strength=DESPECKLE_NONE,
@@ -767,7 +799,11 @@ def process_document_page(
         upstream_key=upstream_key,
         options={
             "postprocess": request.postprocess_name,
-            **({"book_edge_version": 3} if request.postprocess_name == "Book" else {}),
+            **(
+                {"book_edge_version": 5, "preserve_edges": preserve_edges}
+                if request.postprocess_name == "Book"
+                else {}
+            ),
             "preprocess": (
                 asdict(request.preprocess_settings)
                 if request.preprocess_settings is not None
@@ -786,7 +822,50 @@ def process_document_page(
     _cancelled(request)
     # Compare registered pixels across cleanup, including cache hits.
     # No resizing, final centring or quarter-turn can mask a lost edge stroke.
-    warnings = book_review_reasons(dewarped, cleaned) if request.postprocess_name == "Book" else ()
+    check_light = request.shadow_method == "auto" and shadow.applied
+    reference = geometry_output if check_light else dewarped
+    warnings = book_review_reasons(reference, cleaned) if request.postprocess_name == "Book" else ()
+    if check_light and POSSIBLE_CONTENT_LOSS_REASON in warnings:
+        # A lifted binding shadow can look like missing ink against white
+        # paper. Inspect the two registered changes separately so that the
+        # backing test uses the same illumination on both sides of cleanup.
+        if POSSIBLE_CONTENT_LOSS_REASON not in book_review_reasons(reference, dewarped):
+            reference = dewarped
+            check_light = False
+            warnings = book_review_reasons(reference, cleaned)
+    if POSSIBLE_CONTENT_LOSS_REASON in warnings and request.preprocess_settings is None:
+        # A binding shadow can hide a note. Retry without blanking any edge.
+        # If tone normalization also costs strokes, keep the full input to
+        # cleanup. Explicit user filters remain subject to review as before.
+        if not preserve_edges:
+            cleaned = clean_text(dewarped, book=True)
+            warnings = book_review_reasons(reference, cleaned)
+        if POSSIBLE_CONTENT_LOSS_REASON in warnings:
+            cleaned = reference
+            warnings = book_review_reasons(reference, cleaned)
+            if check_light:
+                dewarped = reference
+                shadow = replace(
+                    shadow,
+                    applied=False,
+                    selected_method="none",
+                    reason=PROTECTED_CONTENT_REASON,
+                    unevenness_after=shadow.unevenness_before,
+                    shadow_after=shadow.shadow_before,
+                    glare_after=round(analyze_lighting(reference).glare_fraction, 6),
+                )
+                warnings += (PROTECTED_CONTENT_REASON,)
+        warnings += (LIMITED_CLEANUP_REASON,)
+        if cache is not None:
+            upstream_key = cache.stage_key(
+                upstream_key, "limited_cleanup", {"version": 2, "original": cleaned is reference}
+            )
+    if preserve_edges and LIMITED_CLEANUP_REASON not in warnings:
+        warnings += (LIMITED_CLEANUP_REASON,)
+    if not turn and orientation.reason == "orientation_uncertain":
+        warnings += ("orientation_uncertain",)
+    if deskew_payload.get("reason") == "background_edges":
+        warnings += ("background_edges",)
     # Corners, wave curves and protected regions retain the coordinate frame in
     # which they were edited. Turn the corrected content exactly once for layout.
     if turn:

@@ -68,8 +68,20 @@ class ShadowDiagnostics:
 def _ink_and_contrast(image: np.ndarray) -> tuple[float, float]:
     """Darkness of the ink and its separation from the paper."""
     gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    ink = float(np.percentile(gray, 5))
-    paper = float(np.percentile(gray, 95))
+    # OpenCV's float32 bin counts are exact up to 2**24 pixels. Recover
+    # NumPy's linearly interpolated ranks without partitioning a page copy.
+    if gray.dtype == np.uint8 and 0 < gray.size <= 2**24:
+        counts = cv2.calcHist([gray], [0], None, [256], [0, 256]).cumsum(dtype=np.int64)
+        ranks = np.array([0.05, 0.95]) * (gray.size - 1)
+        low = counts.searchsorted(np.floor(ranks), side="right")
+        high = counts.searchsorted(np.ceil(ranks), side="right")
+        weight = ranks - np.floor(ranks)
+        ink, paper = map(
+            float,
+            np.where(weight < 0.5, low + (high - low) * weight, high - (high - low) * (1 - weight)),
+        )
+    else:
+        ink, paper = map(float, np.percentile(gray, (5, 95)))
     return ink, paper - ink
 
 
@@ -192,7 +204,9 @@ def remove_document_shadows(
             if np.array_equal(result, image):
                 selected = SHADOW_METHOD_NONE
                 reason = "no_pixel_change"
-            after = analyze_lighting(result)
+            # Auto already measured the unmodified candidate for acceptance.
+            if after is None or strength != 1.0 or protected_region is not None:
+                after = analyze_lighting(result)
         measured = after if after is not None else before
         return result, ShadowDiagnostics(
             method=normalized,
@@ -219,7 +233,7 @@ def remove_document_shadows(
         return finish(
             candidate,
             selected=SHADOW_METHOD_CLASSICAL,
-            after=analyze_lighting(candidate),
+            after=None,
             reason=None,
         )
 
@@ -235,7 +249,7 @@ def remove_document_shadows(
         return finish(
             candidate,
             selected=SHADOW_METHOD_DOCSHADOW,
-            after=analyze_lighting(candidate),
+            after=None,
             reason=None,
         )
 
@@ -260,6 +274,7 @@ def remove_document_shadows(
     elif failure:
         reasons.append(failure)
 
+    del candidate
     fallback = correct_illumination(image.copy())
     after = analyze_lighting(fallback)
     rejection = _rejection_reason(image, fallback, before, after)

@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 
 from .boundary_review import CONTENT_OUTSIDE_BOUNDARY_REASON, outline_excludes_content
+from .book_rules import _rules
 from .geometry import (
     BackwardMap,
     compose_backward_maps,
@@ -18,6 +19,8 @@ from .geometry import (
     render_backward_map,
 )
 from .page_curl import detect_page_curl, line_error
+from .spread import flow_seam
+from .text_flow import alignment_score, estimate_flow, flow_map
 
 DEWARP_METHOD_NONE = "none"
 DEWARP_METHOD_AUTO = "auto"
@@ -68,6 +71,8 @@ class DewarpDiagnostics:
     duration_ms: float = 0.0
     reason: str | None = None
     binding_side: str | None = None
+    alignment_before: float = 0.0
+    alignment_after: float = 0.0
 
 
 @dataclass(slots=True, frozen=True)
@@ -84,13 +89,15 @@ class DewarpQualityMetrics:
 
 @dataclass(slots=True, frozen=True)
 class DewarpModel:
-    """Editable vertical displacement curves that can be replayed."""
+    """Replayable guides. Column guides use the same coordinates with X/Y exchanged."""
 
     method: str
     control_points: tuple[tuple[float, float], ...]
     source: str = "automatic"
     line_count: int = 0
     control_curves: tuple[tuple[float, tuple[tuple[float, float], ...]], ...] | None = None
+    column_curves: tuple[tuple[float, tuple[tuple[float, float], ...]], ...] | None = None
+    pin_edges: bool = False
 
 
 def normalize_control_points(
@@ -276,7 +283,22 @@ def _robust_baseline(xs: np.ndarray, ys: np.ndarray) -> np.ndarray | None:
     return np.polyval(coefficients, xs)
 
 
-def _line_curves(mask: np.ndarray) -> list[np.ndarray]:
+def _ink_centres(crop: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Median ink row of each occupied column, including even-length runs."""
+    # nonzero returns positions in row-major order. On the transpose this
+    # gives sorted row indices grouped by column without a Python pixel loop.
+    columns, rows = np.nonzero(crop.T)
+    counts = np.bincount(columns, minlength=crop.shape[1])
+    active = np.flatnonzero(counts)
+    ends = np.cumsum(counts)[active]
+    middle = ends - 1 - (counts[active] - 1) // 2
+    lower = ends - 1 - counts[active] // 2
+    return active, (rows[middle] + rows[lower]) * 0.5
+
+
+def _line_geometry(mask: np.ndarray) -> tuple[list[np.ndarray], float]:
+    """Fit each baseline once for both curvature and projective convergence."""
+    lines: list[tuple[float, float, float, float]] = []
     height, width = mask.shape[:2]
     join_width = max(15, width // 35)
     connected = cv2.morphologyEx(
@@ -302,22 +324,19 @@ def _line_curves(mask: np.ndarray) -> list[np.ndarray]:
             continue
 
         crop = mask[y : y + line_height, x : x + line_width]
-        sample_x: list[float] = []
-        sample_y: list[float] = []
-        for local_x in range(line_width):
-            ink_y = np.flatnonzero(crop[:, local_x])
-            if ink_y.size:
-                sample_x.append(float(x + local_x))
-                sample_y.append(float(y + np.median(ink_y)))
-        if len(sample_x) < max(20, int(line_width * 0.15)):
+        local_x, local_y = _ink_centres(crop)
+        if local_x.size < max(20, int(line_width * 0.15)):
             continue
-
-        xs = np.asarray(sample_x, dtype=np.float64)
-        ys = np.asarray(sample_y, dtype=np.float64)
-        fitted = _robust_baseline(xs, ys)
+        xs = local_x.astype(np.float64) + x
+        fitted = _robust_baseline(xs, local_y + y)
         if fitted is None:
             continue
-        linear = np.polyval(np.polyfit(xs, fitted, 1), xs)
+        coefficients = np.polyfit(xs, fitted, 1)
+        if line_width >= width * 0.3:
+            lines.append(
+                (y + line_height * 0.5, float(xs[0]), float(xs[-1]), float(coefficients[0]))
+            )
+        linear = np.polyval(coefficients, xs)
         residual_curve = fitted - linear
         full_curve = np.full(width, np.nan, dtype=np.float32)
         start = max(0, int(np.ceil(xs.min())))
@@ -325,53 +344,13 @@ def _line_curves(mask: np.ndarray) -> list[np.ndarray]:
         target_x = np.arange(start, end + 1, dtype=np.float64)
         full_curve[start : end + 1] = np.interp(target_x, xs, residual_curve).astype(np.float32)
         curves.append(full_curve)
-    return curves
+    return curves, _perspective_score(lines, height, width)
 
 
-def _perspective_score(mask: np.ndarray) -> float:
-    """Estimate convergence of otherwise parallel, long text lines.
-
-    Curvature alone cannot prove that a planar trapezoid was rectified: its
-    baselines can be perfectly straight both before and after correction. The
-    page-wide line envelope, however, narrows monotonically toward a projective
-    vanishing point. This score measures that trend and baseline convergence.
-    """
-    height, width = mask.shape[:2]
-    join_width = max(15, width // 35)
-    connected = cv2.morphologyEx(
-        mask,
-        cv2.MORPH_CLOSE,
-        cv2.getStructuringElement(cv2.MORPH_RECT, (join_width, 3)),
-        iterations=1,
-    )
-    contours, _hierarchy = cv2.findContours(
-        connected,
-        cv2.RETR_EXTERNAL,
-        cv2.CHAIN_APPROX_SIMPLE,
-    )
-    lines: list[tuple[float, float, float, float]] = []
-    for contour in contours:
-        x, y, line_width, line_height = cv2.boundingRect(contour)
-        if line_width < width * 0.3 or line_height < 3 or line_height > height * 0.09:
-            continue
-        if y <= 1 or y + line_height >= height - 1:
-            continue
-        crop = mask[y : y + line_height, x : x + line_width]
-        sample_x: list[float] = []
-        sample_y: list[float] = []
-        for local_x in range(line_width):
-            ink_y = np.flatnonzero(crop[:, local_x])
-            if ink_y.size:
-                sample_x.append(float(x + local_x))
-                sample_y.append(float(y + np.median(ink_y)))
-        if len(sample_x) < max(20, int(line_width * 0.15)):
-            continue
-        xs = np.asarray(sample_x, dtype=np.float64)
-        fitted = _robust_baseline(xs, np.asarray(sample_y, dtype=np.float64))
-        if fitted is None:
-            continue
-        slope = float(np.polyfit(xs, fitted, 1)[0])
-        lines.append((y + line_height * 0.5, float(xs.min()), float(xs.max()), slope))
+def _perspective_score(
+    lines: list[tuple[float, float, float, float]], height: int, width: int
+) -> float:
+    """Measure convergence using the envelope and slope of long text lines."""
     if len(lines) < 3:
         return 0.0
 
@@ -439,8 +418,7 @@ def measure_dewarp_quality(image: np.ndarray) -> DewarpQualityMetrics:
     analysis, scale = _resize_for_analysis(image)
     gray = _to_gray(analysis)
     mask = _foreground_mask(gray)
-    curves = _line_curves(mask)
-    perspective = _perspective_score(mask)
+    curves, perspective = _line_geometry(mask)
     curve = _aggregate_curve(curves, analysis.shape[0])
     curvature = 0.0
     if curve is not None:
@@ -565,7 +543,7 @@ def estimate_textline_dewarp_model(
 
     analysis, scale = _resize_for_analysis(image)
     mask = _foreground_mask(_to_gray(analysis))
-    curves = _line_curves(mask)
+    curves, _ = _line_geometry(mask)
     curve = _aggregate_curve(curves, analysis.shape[0])
     if curve is None:
         return None, DewarpDiagnostics(
@@ -614,6 +592,29 @@ def dewarp_model_backward_map(
     width, height = size
     if width < 1 or height < 1:
         raise ValueError("Dewarp-map dimensions must be positive.")
+    map_y = _guide_coordinates(width, height, curves, pin_edges=model.pin_edges)
+    map_x = np.broadcast_to(np.arange(width, dtype=np.float32), (height, width)).copy()
+    if model.column_curves is not None:
+        columns = normalize_control_curves(model.column_curves)
+        column_x = _guide_coordinates(height, width, columns, pin_edges=True).T
+        # Compose two monotone shears. Adding both offsets at the same
+        # point instead can fold the page where the guides intersect.
+        map_x = cv2.remap(column_x, map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        dx = np.diff(map_x, axis=1)
+        dy = np.diff(map_y, axis=0)
+        cross = np.diff(map_x, axis=0)[:, :-1] * np.diff(map_y, axis=1)[:-1]
+        if np.any(dx[:-1] * dy[:, :-1] - cross <= 0):
+            raise ValueError("Manual dewarp curves fold over. Separate adjacent guides.")
+    return BackwardMap(map_x, map_y)
+
+
+def _guide_coordinates(width, height, curves, *, pin_edges):
+    if pin_edges:
+        flat = ((0.0, 0.0), (0.5, 0.0), (1.0, 0.0))
+        if curves[0][0] > 0:
+            curves = ((0.0, flat),) + curves
+        if curves[-1][0] < 1:
+            curves = curves + ((1.0, flat),)
     normalized_x = np.linspace(0.0, 1.0, width, dtype=np.float32)
     smooth_sigma = max(1.0, width / 180.0)
     profiles = []
@@ -653,12 +654,11 @@ def dewarp_model_backward_map(
     rows = np.arange(height, dtype=np.float32)[:, None]
     bound = 0.65 * np.minimum(rows, height - 1 - rows)
     np.clip(displacement_field, -bound, bound, out=displacement_field)
-    map_x = np.broadcast_to(np.arange(width, dtype=np.float32), (height, width)).copy()
     map_y = displacement_field
     map_y += np.arange(height, dtype=np.float32)[:, None]
     if np.any(np.diff(map_y, axis=0) <= 0.0):
         raise ValueError("Manual dewarp curves fold over: vertical map steps must be positive.")
-    return BackwardMap(map_x, map_y)
+    return map_y
 
 
 def apply_dewarp_model(image: np.ndarray, model: DewarpModel) -> np.ndarray:
@@ -678,14 +678,18 @@ def _textline_dewarp(
         if model is None:
             return image.copy(), diagnostics
     else:
-        displacements = _model_displacement_values(model)
+        displacements = _model_displacement_values(model) * image.shape[0]
+        if model.column_curves is not None:
+            columns = normalize_control_curves(model.column_curves)
+            dx = [x * image.shape[1] for _, points in columns for _, x in points]
+            displacements = np.r_[displacements, dx]
         diagnostics = DewarpDiagnostics(
             method=DEWARP_METHOD_TEXTLINE,
             applied=True,
             line_count=model.line_count,
-            max_displacement_px=round(float(np.max(np.abs(displacements))) * image.shape[0], 3),
+            max_displacement_px=round(float(np.max(np.abs(displacements))), 3),
             curvature_rms_px=round(
-                float(np.sqrt(np.mean(np.square(displacements)))) * image.shape[0],
+                float(np.sqrt(np.mean(np.square(displacements)))),
                 3,
             ),
             reason="user_adjusted_model" if model.source == "user" else None,
@@ -964,6 +968,163 @@ def _automatic_dewarp(
     )
 
 
+def _leaf_map(knots: np.ndarray, size: tuple[int, int], radius: int) -> BackwardMap:
+    """Anchor both side strips and bound the shear into the fixed seam."""
+    w, h = size
+    grid = flow_map(knots, size)
+    x = np.arange(w, dtype=np.float32)
+    limit = np.maximum(0, np.minimum(x, w - 1 - x) - radius) * 0.54
+    y = np.arange(h, dtype=np.float32)[:, None]
+    np.clip(grid.map_y, y - limit, y + limit, out=grid.map_y)
+    return grid
+
+
+def _leaf_fit(gray: np.ndarray, radius: int) -> np.ndarray | None:
+    mask = _foreground_mask(gray)
+    # Reserve four horizontal bands for an independent projection check.
+    held = (np.arange(len(mask)) * 16 // len(mask)) % 4 == 2
+    training = mask.copy()
+    training[held] = 0
+    knots = estimate_flow(training)
+    if knots is None:
+        return None
+    grid = _leaf_map(knots, gray.shape[::-1], radius)
+    check = render_backward_map(gray, grid)
+    updated = _foreground_mask(check)
+    if (
+        alignment_score(updated) < max(0.30, alignment_score(mask) + 0.02)
+        or alignment_score(updated[held]) < alignment_score(mask[held]) + 0.015
+        or not 0.90 <= cv2.countNonZero(updated) / max(1, cv2.countNonZero(mask)) <= 1.12
+    ):
+        return None
+    error, rows = line_error(mask)
+    if rows >= 6:
+        remaining, kept = line_error(updated)
+        if kept < 0.75 * rows or remaining >= 0.92 * error:
+            return None
+
+    # Local contrast protects fine drawing and faint marginal strokes
+    # which can be invisible in the thresholded text mask.
+    def detail(image: np.ndarray) -> np.ndarray:
+        edges = cv2.absdiff(image, cv2.GaussianBlur(image, (5, 5), 1))
+        return cv2.resize(edges.astype(np.float32), (10, 1), interpolation=cv2.INTER_AREA)
+
+    if np.any(detail(check) + 0.25 < 0.65 * detail(gray)):
+        return None
+    return knots
+
+
+def _spread_map(
+    gray: np.ndarray, seam: tuple[int, int], size: tuple[int, int]
+) -> BackwardMap | None:
+    x, radius = seam
+    if not x:
+        return None
+    fits = [_leaf_fit(leaf, radius) for leaf in (gray[:, :x], gray[:, x:])]
+    if all(fit is None for fit in fits):
+        return None
+    w, h = size
+    scale = w / gray.shape[1]
+    cut = round(x * scale)
+    y = np.empty((h, w), np.float32)
+    for fit, side in zip(fits, (y[:, :cut], y[:, cut:])):
+        if fit is None:
+            side[:] = np.arange(h, dtype=np.float32)[:, None]
+        else:
+            side[:] = _leaf_map(fit, (side.shape[1], h), round(radius * scale)).map_y
+    steps = np.diff(y, axis=0)
+    if not (steps.min() > 0.58 and steps.max() < 1.42):
+        return None
+    return BackwardMap(np.broadcast_to(np.arange(w, dtype=np.float32), y.shape), y)
+
+
+def _flow_candidate(
+    image: np.ndarray, before: DewarpQualityMetrics, started: float
+) -> tuple[np.ndarray, DewarpDiagnostics] | None:
+    """Check that the measured bend flattens without losing ink or whole lines."""
+    h, w = image.shape[:2]
+    if min(h, w) < 440 or not 0.46 < h / w < 2.35 or h * w > 24_000_000:
+        return None
+    preview, _ = _resize_for_analysis(image)
+    gray = _to_gray(preview)
+    mask = _foreground_mask(gray)
+    seam = flow_seam(gray, mask)
+    if seam is not None:
+        grid = _spread_map(gray, seam, (w, h))
+        if grid is not None:
+            corrected = render_backward_map(image, grid)
+            after = measure_dewarp_quality(corrected)
+            if not _candidate_rejection_reason(before, after, require_curvature_improvement=False):
+                result, _ = _resize_for_analysis(corrected)
+                updated = _foreground_mask(_to_gray(result))
+                _record_backward_map(DEWARP_METHOD_TEXTLINE, grid)
+                diagnostics = DewarpDiagnostics(
+                    method=DEWARP_METHOD_AUTO,
+                    applied=True,
+                    selected_method=DEWARP_METHOD_TEXTLINE,
+                    line_count=before.line_count,
+                    reason="local_text_flow",
+                    max_displacement_px=float(np.max(abs(grid.map_y - grid.map_y[:, :1]))),
+                    alignment_before=round(alignment_score(mask), 5),
+                    alignment_after=round(alignment_score(updated), 5),
+                )
+                return corrected, _quality_diagnostics(
+                    diagnostics, before=before, after=after, started=started
+                )
+        diagnostics = DewarpDiagnostics(
+            method=DEWARP_METHOD_AUTO,
+            applied=False,
+            reason="ambiguous_spread" if not seam[0] else "no_safe_leaf_correction",
+        )
+        return image, _quality_diagnostics(
+            diagnostics, before=before, after=before, started=started
+        )
+    knots = estimate_flow(mask)
+    if knots is None:
+        return None
+    # Independent tables stacked on a leaf need separate anchors. Joining
+    # them across the intervening heading can bend otherwise straight rows.
+    if h > w and len(_rules(gray, columns=False)) >= 2 and len(_rules(gray.T, columns=True)) >= 2:
+        return None
+    # Check the prediction on a different scale of text features. Do not
+    # allocate a full-resolution grid unless the rendered preview passes.
+    check_map = flow_map(knots, gray.shape[::-1])
+    check = render_backward_map(gray, check_map)
+    updated = _foreground_mask(check)
+    prior_score = alignment_score(mask)
+    new_score = alignment_score(updated)
+    if (
+        new_score < max(0.32, prior_score + 0.045)
+        or not 0.9 <= cv2.countNonZero(updated) / max(1, cv2.countNonZero(mask)) <= 1.12
+    ):
+        return None
+    prior, rows = line_error(mask)
+    if rows >= 6:
+        remaining, kept = line_error(updated)
+        if kept < 0.85 * rows or remaining > prior + max(0.10, 0.05 * prior):
+            return None
+    grid = check_map if gray.shape == (h, w) else flow_map(knots, (w, h))
+    corrected = check if image is gray else render_backward_map(image, grid)
+    after = measure_dewarp_quality(corrected)
+    # A formerly unreadable spread can gain lines. Apply the normal content
+    # guards but don't require long baselines on a multi-column layout.
+    if _candidate_rejection_reason(before, after, require_curvature_improvement=False):
+        return None
+    _record_backward_map(DEWARP_METHOD_TEXTLINE, grid)
+    diagnostics = DewarpDiagnostics(
+        method=DEWARP_METHOD_AUTO,
+        applied=True,
+        selected_method=DEWARP_METHOD_TEXTLINE,
+        line_count=before.line_count,
+        max_displacement_px=round(float(np.max(abs(knots)) * h), 3),
+        curvature_rms_px=before.curvature_rms_px,
+        reason="local_text_flow",
+        alignment_before=round(prior_score, 5),
+        alignment_after=round(new_score, 5),
+    )
+    return corrected, _quality_diagnostics(diagnostics, before=before, after=after, started=started)
+
+
 def _binding_candidate(
     image: np.ndarray, before: DewarpQualityMetrics, started: float
 ) -> tuple[np.ndarray, DewarpDiagnostics] | None:
@@ -1006,6 +1167,32 @@ def _binding_candidate(
     return corrected, _quality_diagnostics(diagnostics, before=before, after=after, started=started)
 
 
+def _axis_candidate(image, before, started):
+    """Keep the original frame and verify the evidence independently of the guides."""
+    from .axis_guides import detect_guides
+
+    h, w = image.shape[:2]
+    if h * w > 24_000_000:
+        return None
+    fitted = detect_guides(_to_gray(image))
+    if fitted is None:
+        return None
+    try:
+        result, diagnostics = _textline_dewarp(image, model=fitted)
+    except ValueError:
+        return None
+    after = measure_dewarp_quality(result)
+    if _candidate_rejection_reason(before, after, require_curvature_improvement=False):
+        return None
+    diagnostics = replace(
+        diagnostics,
+        method=DEWARP_METHOD_AUTO,
+        selected_method=DEWARP_METHOD_TEXTLINE,
+        reason="page_axis_guides",
+    )
+    return result, _quality_diagnostics(diagnostics, before=before, after=after, started=started)
+
+
 def dewarp_document(
     image: np.ndarray,
     *,
@@ -1023,9 +1210,15 @@ def dewarp_document(
     before = measure_dewarp_quality(image)
     if normalized == DEWARP_METHOD_AUTO:
         if model is None:
+            axes = _axis_candidate(image, before, started)
+            if axes is not None:
+                return axes
             binding = _binding_candidate(image, before, started)
             if binding is not None:
                 return binding
+            flow = _flow_candidate(image, before, started)
+            if flow is not None:
+                return flow
         corrected, diagnostics, after = _automatic_dewarp(
             image,
             before=before,
@@ -1220,6 +1413,27 @@ def dewarp_backward_map(
     )
     try:
         backward_map = (captured_maps or {}).get(selected)
+        if backward_map is None and diagnostics.reason == "page_axis_guides":
+            from .axis_guides import detect_guides
+
+            fitted = detect_guides(_to_gray(image))
+            if fitted is None:
+                return None
+            backward_map = dewarp_model_backward_map((width, height), fitted)
+        if backward_map is None and diagnostics.reason == "local_text_flow":
+            preview, _ = _resize_for_analysis(image)
+            gray = _to_gray(preview)
+            mask = _foreground_mask(gray)
+            seam = flow_seam(gray, mask)
+            if seam is not None:
+                backward_map = _spread_map(gray, seam, (width, height))
+                if backward_map is None:
+                    return None
+            else:
+                knots = estimate_flow(mask)
+                if knots is None:
+                    return None
+                backward_map = flow_map(knots, (width, height))
         if backward_map is None and diagnostics.binding_side is not None:
             preview, _ = _resize_for_analysis(image)
             curl = detect_page_curl(_foreground_mask(_to_gray(preview)))

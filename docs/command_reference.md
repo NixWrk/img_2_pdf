@@ -159,8 +159,12 @@ runtime. `--dewarp docscanner_l` runs the exact SHA-pinned external DocScanner-L
 `UNISCAN_DOCSCANNER_MODEL` points to it. `--dewarp auto` is a conservative policy when explicitly
 selected. A one-sided correction needs at least six long lines distributed over the
 page and a measurable drop in their median curvature. The report records the accepted
-`bindingSide` as `left` or `right`. Otherwise the general text-line and UVDoc checks
-apply. Bundled UVDoc is enabled in auto mode by default. The separate PaddleOCR fallback requires `--auto-dewarp-uvdoc`. The balanced
+`bindingSide` as `left` or `right`. For strong bends, a second estimator follows
+groups of words. A result with `dewarpReason` of `local_text_flow` records
+`lineAlignmentBefore` and `lineAlignmentAfter`, the fraction of line contrast retained
+when averaging across horizontal strips. Higher values indicate better alignment.
+Other methods leave these scores at zero. The general text-line and UVDoc checks
+apply if neither correction passes. Bundled UVDoc is enabled in auto mode by default. The separate PaddleOCR fallback requires `--auto-dewarp-uvdoc`. The balanced
 real-camera gate retains bundled UVDoc as the automatic neural default; DocScanner-L remains an
 explicit alternative. On the aspect-corrected full DIR300 benchmark, DvD led quality while
 DocScanner-L was the strongest exact ONNX production candidate. Lighting diagnostics

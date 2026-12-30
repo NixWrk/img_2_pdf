@@ -242,6 +242,40 @@ Planned commits:
 2. `fix: rectify pages before removing residual skew`
 3. `feat: refine model dewarp with operator curves`
 
+## Camera validation for the 0.3.3 test build
+
+The six changes below are in the local Windows test build. Keep the listed
+cases for release testing. The checks are deliberately conservative on
+sideways tables, low-resolution photographs and spreads without a safe seam.
+
+The [additional camera cases](real_spreads.md#additional-camera-cases) produced 14 outputs.
+Five ran a dewarp transform. Thirteen raised review flags. The only unflagged output was sideways.
+Those are the 0.3.2 baseline decisions. Inspect the exported images as well as the counts.
+
+1. **Stop silent rotation and unsafe crops.** Compare the source axes with the rectified
+   quadrilateral before accepting a crop. Reproduce the sideways output on Holy Bible.JPG
+   with boundary detection alone. Require upright columns or an intact, flagged original.
+   Include EXIF 6 controls and deliberately rotated inputs. Check the first and last columns,
+   page numbers, faint pencil and coloured details in the exported file.
+2. **Separate page evidence from background edges.** On the library photo, reject the
+   10.513° correction inferred from the scene. Require consistent text or ruling directions
+   inside the paper. Keep the Brockhaus spread upright and flag the sideways thesis table
+   if reading direction remains ambiguous. Avoid cutting columns across the gutter.
+3. **Validate each leaf independently.** Trace the gutter with uncertainty bounds,
+   estimate curvature on both sides and check held-out baselines, illustrations and marginalia.
+   Apply corrections only when they improve alignment without folding, clipping or washing
+   out content. Fall back to the intact spread when a safe seam is unavailable.
+4. **Preserve marks.** Check weak pencil against light paper and coloured strokes
+   at similar luminance. Compare automatic lighting and cleanup on registered
+   pixels. Back off when strokes disappear. Keep all edges on uncertain geometry.
+5. **Make warnings actionable.** Distinguish risky transformations from background clutter.
+   Focus the comparison on the suspect area and offer the original, manual adjustment or
+   explicit export. Track missed failures and nuisance alerts separately on held-out photos.
+6. **Reduce batch costs.** Use bounded lighting buffers, exact contrast histograms
+   and a size-limited temporary raw store before book layout. Compare peak memory,
+   whole-job time and p95. Require image parity for caching changes and recheck all protected
+   features in the original 21-page book, the first nine photos and the additional cases.
+
 ## Deferred unless the product scope changes
 
 - OCR, searchable PDF, language packs, and text-based orientation.

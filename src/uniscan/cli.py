@@ -420,11 +420,41 @@ def main(argv: list[str] | None = None) -> int:
     review_parser.add_argument("--input", type=Path, required=True, help="Exported review JSON.")
     review_parser.add_argument("--key", type=Path, required=True, help="Bound answer-key JSON.")
 
+    photos = subparsers.add_parser(
+        "photo-book", help="Experimental proofs of open books photographed against a background."
+    )
+    photos.add_argument(
+        "--input", type=Path, nargs="+", required=True, help="Camera photos in reading order."
+    )
+    photos.add_argument(
+        "--output", type=Path, required=True, help="New folder for PNG pages, review notes and PDF."
+    )
+    photos.add_argument(
+        "--placed",
+        action="store_true",
+        help="Finish already placed 300 dpi scans, preserving page geometry.",
+    )
+    photos.add_argument(
+        "--relevel",
+        action="store_true",
+        help="With --placed, check tilt and curvature on both axes inside clear margins.",
+    )
+
     args = parser.parse_args(argv)
     if args.version:
         from uniscan import __version__
 
         print(__version__)
+        return 0
+    if args.command == "photo-book":
+        from uniscan.tools.photo_proofs import photo_proofs
+
+        try:
+            count = photo_proofs(args.input, args.output, placed=args.placed, relevel=args.relevel)
+        except (ValueError, RuntimeError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        print(f"Wrote {count} proof pages. Review against the original photos before use.")
         return 0
     if args.command == "doctor":
         report = run_diagnostics(

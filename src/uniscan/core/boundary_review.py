@@ -7,12 +7,15 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from .geometry import order_quad_points
+
 
 LARGE_DARK_BORDER_REASON = "large_dark_border_region"
 BOUNDARY_NOT_DETECTED_REASON = "boundary_not_detected"
 EMPTY_OUTPUT_REASON = "empty_output"
 CONTENT_OUTSIDE_BOUNDARY_REASON = "content_outside_boundary"
 AMBIGUOUS_SPREAD_REASON = "ambiguous_spread"
+BOUNDARY_AXIS_REASON = "boundary_axis_changed"
 
 _MAX_ANALYSIS_DIMENSION = 900
 _MIN_COMPONENT_AREA_FRACTION = 0.003
@@ -46,6 +49,22 @@ def _gray(image: np.ndarray) -> np.ndarray:
     if image.shape[2] == 4:
         return cv2.cvtColor(image, cv2.COLOR_BGRA2GRAY)
     return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+
+
+def unsafe_crop_axis(contour: np.ndarray) -> bool:
+    """Detect quarter turns hidden in perspective rectification.
+
+    With strong foreshortening the minimum x+y vertex may be the bottom
+    left. Compare both pairs of opposite edges in the actual warp order.
+    Never infer a rotation just from the aspect ratio of the source.
+    """
+    try:
+        tl, tr, br, bl = order_quad_points(contour)
+    except ValueError:
+        return True
+    across = (tr - tl) + (br - bl)
+    down = (bl - tl) + (br - tr)
+    return bool(across[0] + down[1] <= 1.05 * abs(across[1] - down[0]))
 
 
 def crop_excludes_content(image: np.ndarray, contour: np.ndarray) -> bool:
@@ -84,11 +103,34 @@ def outline_excludes_content(image: np.ndarray, outline: np.ndarray) -> bool:
     window = max(11, round(short * 0.032) | 1)
     kernel = np.ones((window, window), np.uint8)
     paper = cv2.erode(cv2.blur(gray, (window, window)), kernel)
+    # An isolated marginal stroke can be lighter than the text, or yellow
+    # at almost the same luminance as the paper. Check it before grouping
+    # dark glyphs. Exclude dark backing and require connected stroke length.
+    detail = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, kernel)
+    # Isolated pale strokes are credible only against smooth paper. A
+    # textured cover otherwise contributes hundreds of similar transitions.
+    smooth = cv2.morphologyEx(gray, cv2.MORPH_GRADIENT, kernel) < 38
+    marks = (detail >= 10) & (detail < 36) & smooth
+    if sample.ndim == 3:
+        b, g, r = cv2.split(sample)[:3]
+        chroma = cv2.max(cv2.max(b, g), r) - cv2.min(cv2.min(b, g), r)
+        marks |= (chroma >= 65) & (cv2.morphologyEx(chroma, cv2.MORPH_TOPHAT, kernel) > 45)
+    marks &= outside & (paper >= 185)
+    if np.any(marks):
+        _, _, components, _ = cv2.connectedComponentsWithStats(marks.astype(np.uint8))
+        _, _, mw, mh, size = components[1:].T
+        extent = np.maximum(mw, mh)
+        if np.any(
+            (extent >= max(9, short * 0.018))
+            & (size >= extent)
+            & (size < extent * max(8, short * 0.015))
+        ):
+            return True
     ink = (paper > 100) & (cv2.subtract(paper, gray) > 24)
     if np.mean(paper[outside] < 95) < 0.08:
         # On an already framed scan the outside is mostly paper. A bold
         # heading in shadow can depress the local mean below the paper cutoff.
-        ink |= cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, kernel) > 32
+        ink |= detail > 32
     if not np.any(outside & ink):
         return False
     if sample.ndim == 3:

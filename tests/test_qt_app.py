@@ -542,6 +542,56 @@ def test_corner_release_converts_normalized_source_coordinates_to_core_pixels(ma
     assert controller.entry(ids[0]).crop_state == "applied"
 
 
+def test_detect_guides_exposes_both_axes_and_preserves_a_manual_edit(make_window):
+    import cv2
+
+    window, controller, ids = make_window(1)
+    select_stage(window, "Page waves", preview=True)
+    a = np.full((900, 700, 3), 255, np.uint8)
+    for x in (100, 350, 600):
+        cv2.line(a, (x, 20), (x, 880), (0, 0, 0), 2)
+    for y in (95, 450, 805):
+        cv2.line(a, (20, y), (680, y), (0, 0, 0), 2)
+    y, x = np.indices(a.shape[:2], dtype=np.float32)
+    wave = cv2.remap(
+        a,
+        x + 17 * np.sin(y / 280),
+        y - 14 * np.sin(x / 220),
+        cv2.INTER_LINEAR,
+        borderValue=(255, 255, 255),
+    )
+    window.before.set_image(wave)
+    window._detect_guides()
+    model = controller.recipe(ids[0]).dewarp_model
+    assert model.control_curves and model.column_curves
+    assert window.wave_axis.currentText() == "Columns"
+    assert window.before.curves == model.column_curves
+    window.wave_axis.setCurrentIndex(0)
+    assert window.before.curves == model.control_curves
+    window._reset_guides()
+    assert controller.recipe(ids[0]).dewarp_model.column_curves == model.column_curves
+
+
+def test_column_drag_keeps_rows_and_can_be_reset_independently(make_window):
+    window, controller, ids = make_window(1)
+    select_stage(window, "Page waves", preview=True)
+    canvas = window.before
+    center = canvas.normalized_to_widget((0.5, 0.5)).toPoint()
+    drag(canvas, center, center + QPoint(0, 10))
+    rows = controller.recipe(ids[0]).dewarp_model.control_curves
+    window.wave_axis.setCurrentIndex(1)
+    drag(canvas, center, center + QPoint(11, 0))
+    model = controller.recipe(ids[0]).dewarp_model
+    assert model.control_curves == rows
+    assert model.column_curves[1][1][2][1] > 0
+    window._flush_edits()
+    finish_processing(window, controller)
+    assert controller.recipe(ids[0]).dewarp_model == model
+    window._reset_guides()
+    restored = controller.recipe(ids[0]).dewarp_model
+    assert restored.control_curves == rows and restored.column_curves is None
+
+
 def test_canvas_waves_dictionary_round_trips_through_real_recipe_and_worker(make_window):
     window, controller, ids = make_window(1)
     select_stage(window, "Page waves", preview=True)
